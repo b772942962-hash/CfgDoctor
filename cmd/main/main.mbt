@@ -66,9 +66,13 @@ fn main {
       }
     }
   }
+  let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
   if opts.json {
-    println(@CfgDoctor.diagnose_json(text))
+    println(@CfgDoctor.render_json(issues))
   } else {
-    println(@CfgDoctor.diagnose_text(text))
+    println(@CfgDoctor.render_text(issues))
   }
+  // Exit codes: 0 = no errors, 1 = error-severity issues found,
+  // 2 = usage error / unreadable file (handled above).
+  @env.exit(@CfgDoctor.exit_code_for(issues))
 }

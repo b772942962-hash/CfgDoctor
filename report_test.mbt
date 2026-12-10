@@ -22,3 +22,16 @@ test "json report is a structured array of issues" {
   assert_true(json.contains("\"line\": 2"))
   assert_eq(@CfgDoctor.diagnose_json("hostname R1\n"), "[]\n")
 }
+
+test "exit code is 1 only when an error-severity issue exists" {
+  let errors = @CfgDoctor.check_config(@CfgDoctor.parse_config(
+    "interface Gi0/0\n ip address 10.0.0.1 255.255.255.0\n shutdown\n",
+  ))
+  assert_eq(@CfgDoctor.exit_code_for(errors), 1)
+  // missing-description is warning-only and must not fail CI
+  let warnings = @CfgDoctor.check_config(@CfgDoctor.parse_config(
+    "interface Gi0/0\n ip address 10.0.0.1 255.255.255.0\n no shutdown\n",
+  ))
+  assert_eq(@CfgDoctor.exit_code_for(warnings), 0)
+  assert_eq(@CfgDoctor.exit_code_for([]), 0)
+}

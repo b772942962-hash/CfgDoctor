@@ -66,3 +66,17 @@ pub fn render_json(issues : Array[Issue]) -> String {
 pub fn diagnose_json(text : String) -> String {
   render_json(check_config(parse_config(text)))
 }
+
+///|
+/// Process exit code for a set of issues, for CI integration:
+/// 1 when any error-severity issue is present, 0 otherwise
+/// (warnings alone do not fail the build). The CLI additionally
+/// uses 2 for usage errors and unreadable input files.
+pub fn exit_code_for(issues : Array[Issue]) -> Int {
+  for issue in issues {
+    if issue.severity == "error" {
+      return 1
+    }
+  }
+  0
+}
