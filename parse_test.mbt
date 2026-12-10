@@ -21,3 +21,21 @@ test "parse interfaces and vlans with line numbers" {
   assert_eq(cfg.vlans.length(), 1)
   assert_eq(cfg.vlans[0].id, 10)
 }
+
+test "parse static routes, acl entries and bindings" {
+  let cfg = @CfgDoctor.parse_config(
+    "interface GigabitEthernet0/0\n" +
+    " ip address 192.168.1.1 255.255.255.0\n" +
+    " ip access-group EDGE in\n" +
+    "access-list EDGE permit tcp any any eq 443\n" +
+    "access-list EDGE deny ip any any\n" +
+    "ip route 0.0.0.0 0.0.0.0 192.168.1.254\n",
+  )
+  assert_eq(cfg.interfaces[0].acl_in, "EDGE")
+  assert_eq(cfg.acl_entries.length(), 2)
+  assert_eq(cfg.acl_entries[1].action, "deny")
+  assert_eq(cfg.acl_entries[1].rest, "ip any any")
+  assert_eq(cfg.routes.length(), 1)
+  assert_eq(cfg.routes[0].nexthop, "192.168.1.254")
+  assert_eq(cfg.routes[0].line, 6)
+}

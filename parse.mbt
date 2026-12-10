@@ -55,6 +55,27 @@ pub fn parse_config(text : String) -> Config {
       current_iface = -1
       continue
     }
+    if
+      head == "ip" && tokens.length() >= 5 && tokens[1] == "route" {
+      cfg.routes.push({
+        network: tokens[2],
+        mask: tokens[3],
+        nexthop: tokens[4],
+        line: line_no,
+      })
+      current_iface = -1
+      continue
+    }
+    if head == "access-list" && tokens.length() >= 3 {
+      cfg.acl_entries.push({
+        acl: tokens[1],
+        action: tokens[2],
+        rest: join_from(tokens, 3),
+        line: line_no,
+      })
+      current_iface = -1
+      continue
+    }
     if current_iface >= 0 {
       parse_interface_line(cfg.interfaces[current_iface], tokens, line_no)
     }
