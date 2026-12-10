@@ -36,3 +36,33 @@ fn indent_fix(fix : String) -> String {
 pub fn diagnose_text(text : String) -> String {
   render_text(check_config(parse_config(text)))
 }
+
+///|
+/// Machine-readable report for editors, CI and LLM/agent tooling:
+/// a JSON array of {rule, severity, line, message, fix} objects.
+pub fn render_json(issues : Array[Issue]) -> String {
+  let mut out = "["
+  let mut first = true
+  for issue in issues {
+    if !first {
+      out = out + ","
+    }
+    first = false
+    out = out +
+      "\n  {\"rule\": \"" + json_escape(issue.rule) +
+      "\", \"severity\": \"" + json_escape(issue.severity) +
+      "\", \"line\": " + issue.line.to_string() +
+      ", \"message\": \"" + json_escape(issue.message) +
+      "\", \"fix\": \"" + json_escape(issue.fix) + "\"}"
+  }
+  if issues.length() > 0 {
+    out = out + "\n"
+  }
+  out + "]\n"
+}
+
+///|
+/// Convenience entry point: config text in, JSON report out.
+pub fn diagnose_json(text : String) -> String {
+  render_json(check_config(parse_config(text)))
+}
