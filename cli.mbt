@@ -113,6 +113,12 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   if fix && paths.length() > 1 {
     error = "--fix works on a single config file"
   }
+  if agent && paths.length() > 1 {
+    error = "--agent works on a single config file"
+  }
+  if agent && fix {
+    error = "--agent and --fix cannot be combined"
+  }
   if command == "reach" {
     if paths.length() != 1 {
       error = "reach needs exactly one config file"

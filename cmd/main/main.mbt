@@ -119,7 +119,9 @@ fn main {
   if files.length() == 0 {
     let text = if opts.clean { clean_sample } else { broken_sample }
     let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
-    if opts.json {
+    if opts.agent {
+      println(@CfgDoctor.render_agent_json(issues, ""))
+    } else if opts.json {
       println(@CfgDoctor.render_json(issues))
     } else {
       println(@CfgDoctor.render_text(issues))
@@ -136,7 +138,11 @@ fn main {
     }
     reports.push({ file, issues })
   }
-  if opts.json {
+  if opts.agent {
+    println(
+      @CfgDoctor.render_agent_json(reports[0].issues, reports[0].file),
+    )
+  } else if opts.json {
     if reports.length() == 1 {
       println(@CfgDoctor.render_json(reports[0].issues))
     } else {
