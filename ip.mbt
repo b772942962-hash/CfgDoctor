@@ -61,3 +61,14 @@ pub fn prefix_len(mask : Int64) -> Int {
   }
   n
 }
+
+///|
+/// Render a 32-bit value back as "a.b.c.d".
+pub fn format_ipv4(value : Int64) -> String {
+  let a = value / 16777216L
+  let b = value / 65536L % 256L
+  let c = value / 256L % 256L
+  let d = value % 256L
+  a.to_string() + "." + b.to_string() + "." + c.to_string() + "." +
+  d.to_string()
+}
