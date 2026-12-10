@@ -1,3 +1,6 @@
-// Main package file for your library code.
-// Put public APIs and shared helpers here.
-// Keep blocks small and focused for easy refactors.
+///|
+/// CfgDoctor: static checker for Cisco IOS-style network configs.
+///
+/// Pipeline: parse_config (text -> Config) -> check_config
+/// (Config -> Array[Issue]) -> render_text / render_json.
+/// diagnose_text and diagnose_json run the whole pipeline.
