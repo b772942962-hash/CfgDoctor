@@ -1,6 +1,7 @@
 import {
   "b772942962-hash/CfgDoctor" @CfgDoctor,
   "moonbitlang/core/env" @env,
+  "moonbitlang/x/fs" @fs,
 }
 
 pkgtype(kind: "executable")

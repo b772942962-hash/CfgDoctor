@@ -24,3 +24,7 @@ keywords = [ ]
 preferred_target = "wasm"
 
 description = "Network configuration checker and repair advisor written in MoonBit"
+
+import {
+  "moonbitlang/x@0.5.10",
+}

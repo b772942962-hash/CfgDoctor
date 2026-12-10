@@ -1,13 +1,13 @@
 ///|
-/// CfgDoctor CLI demo entry point.
+/// CfgDoctor CLI entry point.
 ///
-///   moon run cmd/main            diagnose the built-in broken sample
-///   moon run cmd/main -- --json  same, as JSON
-///   moon run cmd/main -- --clean diagnose the built-in clean sample
+///   moon run cmd/main --target native -- <config-file>
+///   moon run cmd/main --target native -- --json <config-file>
+///   moon run cmd/main --target native -- --help
 ///
-/// The library API (parse_config / check_config / render_text /
-/// render_json) is the real interface; this main exists so the tool
-/// can be tried end-to-end with zero setup.
+/// With no file argument it diagnoses a built-in broken sample so the
+/// tool can be tried end-to-end with zero setup; --clean switches to
+/// the built-in clean sample.
 
 ///|
 let broken_sample : String =
@@ -39,20 +39,36 @@ let clean_sample : String =
 
 ///|
 fn main {
-  let args = @env.args()
-  let mut sample = broken_sample
-  let mut as_json = false
-  for arg in args {
-    if arg == "--json" {
-      as_json = true
-    }
-    if arg == "--clean" {
-      sample = clean_sample
+  let argv = @env.args()
+  let args : Array[String] = []
+  // argv[0] is the executable prefix, not a user argument.
+  for i = 1; i < argv.length(); i = i + 1 {
+    args.push(argv[i])
+  }
+  let opts = @CfgDoctor.parse_args(args)
+  if opts.help {
+    println(@CfgDoctor.usage_text())
+    return
+  }
+  if opts.error != "" {
+    println("cfgdoctor: " + opts.error)
+    println(@CfgDoctor.usage_text())
+    @env.exit(2)
+  }
+  let mut text = broken_sample
+  if opts.clean {
+    text = clean_sample
+  } else if opts.path != "" {
+    text = try @fs.read_file_to_string(opts.path) catch {
+      _ => {
+        println("cfgdoctor: cannot read file: " + opts.path)
+        @env.exit(2)
+      }
     }
   }
-  if as_json {
-    println(@CfgDoctor.diagnose_json(sample))
+  if opts.json {
+    println(@CfgDoctor.diagnose_json(text))
   } else {
-    println(@CfgDoctor.diagnose_text(sample))
+    println(@CfgDoctor.diagnose_text(text))
   }
 }
