@@ -46,6 +46,7 @@ pub fn parse_config(text : String) -> Config {
         mask: "",
         ip_line: 0,
         shutdown: false,
+        shutdown_line: 0,
         description: "",
         acl_in: "",
         acl_in_line: 0,
@@ -99,6 +100,7 @@ fn parse_interface_line(
 ) -> Unit {
   if tokens[0] == "shutdown" {
     iface.shutdown = true
+    iface.shutdown_line = line_no
   } else if tokens[0] == "no" && tokens.length() >= 2 && tokens[1] == "shutdown" {
     iface.shutdown = false
   } else if tokens[0] == "description" {

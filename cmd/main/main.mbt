@@ -66,6 +66,13 @@ fn main {
       }
     }
   }
+  if opts.fix {
+    let fixed = @CfgDoctor.fix_config(text)
+    println(fixed)
+    // Exit code reflects what remains after automatic repair.
+    let remaining = @CfgDoctor.check_config(@CfgDoctor.parse_config(fixed))
+    @env.exit(@CfgDoctor.exit_code_for(remaining))
+  }
   let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
   if opts.json {
     println(@CfgDoctor.render_json(issues))

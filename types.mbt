@@ -11,6 +11,7 @@ pub struct InterfaceCfg {
   mut mask : String
   mut ip_line : Int
   mut shutdown : Bool
+  mut shutdown_line : Int
   mut description : String
   mut acl_in : String
   mut acl_in_line : Int

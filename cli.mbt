@@ -6,6 +6,7 @@
 pub struct CliOptions {
   path : String // config file to diagnose, "" = built-in sample
   json : Bool
+  fix : Bool
   clean : Bool // diagnose the built-in clean sample instead
   help : Bool
   error : String // non-empty when the arguments are invalid
@@ -24,6 +25,7 @@ pub fn usage_text() -> String {
   "\n" +
   "Options:\n" +
   "  --json        print the report as JSON (for editors / CI / agents)\n" +
+  "  --fix         print the config with automatic repairs applied\n" +
   "  --clean       diagnose the built-in clean sample\n" +
   "  -h, --help    show this help\n"
 }
@@ -32,12 +34,15 @@ pub fn usage_text() -> String {
 pub fn parse_args(args : Array[String]) -> CliOptions {
   let mut path = ""
   let mut json = false
+  let mut fix = false
   let mut clean = false
   let mut help = false
   let mut error = ""
   for arg in args {
     if arg == "--json" {
       json = true
+    } else if arg == "--fix" {
+      fix = true
     } else if arg == "--clean" {
       clean = true
     } else if arg == "-h" || arg == "--help" {
@@ -53,5 +58,5 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   if path != "" && clean {
     error = "--clean cannot be combined with a config file"
   }
-  { path, json, clean, help, error }
+  { path, json, fix, clean, help, error }
 }
