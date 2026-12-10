@@ -10,6 +10,12 @@ pub struct CliOptions {
   clean : Bool // diagnose the built-in clean sample instead
   help : Bool
   error : String // non-empty when the arguments are invalid
+  command : String // "" = diagnose, "reach" = reachability simulation
+  from_ip : String // reach: source address
+  to_ip : String // reach: destination address
+  proto : String // reach: ip | tcp | udp | icmp
+  dport : Int // reach: destination port, -1 = unspecified
+  agent : Bool // structured diagnosis for LLM/agent repair loops
 }
 
 ///|
@@ -18,6 +24,7 @@ pub fn usage_text() -> String {
   "\n" +
   "Usage:\n" +
   "  cfgdoctor [options] [config-file-or-dir ...]\n" +
+  "  cfgdoctor reach <config-file> --from <ip> --to <ip> [options]\n" +
   "\n" +
   "Arguments:\n" +
   "  config-file-or-dir   IOS-style config file(s) to diagnose;\n" +
@@ -26,10 +33,22 @@ pub fn usage_text() -> String {
   "\n" +
   "Options:\n" +
   "  --json        print the report as JSON (for editors / CI / agents)\n" +
+  "  --agent       print structured diagnosis JSON for LLM/agent\n" +
+  "                repair loops (issues, fixes, verify command)\n" +
   "  --fix         print the config with automatic repairs applied\n" +
   "                (single file only)\n" +
   "  --clean       diagnose the built-in clean sample\n" +
-  "  -h, --help    show this help\n"
+  "  -h, --help    show this help\n" +
+  "\n" +
+  "Reachability simulation:\n" +
+  "  reach <config-file> --from <ip> --to <ip>\n" +
+  "                      simulate forwarding of one flow through the\n" +
+  "                      device: ingress ACL, longest-prefix route\n" +
+  "                      lookup with next-hop recursion, egress ACL.\n" +
+  "                      Verdict: reachable / blocked-by-acl / no-route\n" +
+  "                      (exit 0 when reachable, 1 otherwise)\n" +
+  "  --proto <p>         flow protocol: ip (default), tcp, udp, icmp\n" +
+  "  --dport <n>         flow destination port (tcp/udp)\n"
 }
 
 ///|
@@ -40,20 +59,53 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   let mut clean = false
   let mut help = false
   let mut error = ""
-  for arg in args {
-    if arg == "--json" {
+  let mut command = ""
+  let mut from_ip = ""
+  let mut to_ip = ""
+  let mut proto = "ip"
+  let mut dport = -1
+  let mut agent = false
+  let mut i = 0
+  while i < args.length() {
+    let arg = args[i]
+    if i == 0 && arg == "reach" {
+      command = "reach"
+    } else if arg == "--json" {
       json = true
+    } else if arg == "--agent" {
+      agent = true
     } else if arg == "--fix" {
       fix = true
     } else if arg == "--clean" {
       clean = true
     } else if arg == "-h" || arg == "--help" {
       help = true
+    } else if arg == "--from" || arg == "--to" || arg == "--proto" ||
+      arg == "--dport" {
+      if i + 1 >= args.length() {
+        error = arg + " needs a value"
+      } else {
+        let value = args[i + 1]
+        i = i + 1
+        if arg == "--from" {
+          from_ip = value
+        } else if arg == "--to" {
+          to_ip = value
+        } else if arg == "--proto" {
+          proto = value
+        } else {
+          dport = parse_uint(value)
+          if dport < 0 || dport > 65535 {
+            error = "--dport must be 0-65535"
+          }
+        }
+      }
     } else if arg.has_prefix("-") {
       error = "unknown option: " + arg
     } else {
       paths.push(arg)
     }
+    i = i + 1
   }
   if paths.length() > 0 && clean {
     error = "--clean cannot be combined with config files"
@@ -61,7 +113,36 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   if fix && paths.length() > 1 {
     error = "--fix works on a single config file"
   }
-  { paths, json, fix, clean, help, error }
+  if command == "reach" {
+    if paths.length() != 1 {
+      error = "reach needs exactly one config file"
+    } else if from_ip == "" || to_ip == "" {
+      error = "reach needs --from <ip> and --to <ip>"
+    } else if parse_ipv4(from_ip) < 0L || parse_ipv4(to_ip) < 0L {
+      error = "reach --from/--to must be valid IPv4 addresses"
+    } else if proto != "ip" && proto != "tcp" && proto != "udp" &&
+      proto != "icmp" {
+      error = "--proto must be ip, tcp, udp or icmp"
+    } else if fix || clean || agent {
+      error = "reach cannot be combined with --fix/--clean/--agent"
+    }
+  } else if from_ip != "" || to_ip != "" {
+    error = "--from/--to only work with the reach command"
+  }
+  {
+    paths,
+    json,
+    fix,
+    clean,
+    help,
+    error,
+    command,
+    from_ip,
+    to_ip,
+    proto,
+    dport,
+    agent,
+  }
 }
 
 ///|

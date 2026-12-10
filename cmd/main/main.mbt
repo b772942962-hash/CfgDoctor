@@ -55,6 +55,23 @@ fn main {
     println(@CfgDoctor.usage_text())
     @env.exit(2)
   }
+  if opts.command == "reach" {
+    let text = read_or_exit(opts.paths[0])
+    let result = @CfgDoctor.simulate_reach(
+      @CfgDoctor.parse_config(text),
+      opts.from_ip,
+      opts.to_ip,
+      opts.proto,
+      opts.dport,
+    )
+    if opts.json {
+      println(@CfgDoctor.render_reach_json(result))
+    } else {
+      println(@CfgDoctor.render_reach_text(result))
+    }
+    // 0 = reachable, 1 = blocked-by-acl / no-route.
+    @env.exit(if result.verdict == "reachable" { 0 } else { 1 })
+  }
   // Expand directories into their config files (sorted for stable
   // output); plain files pass through in argument order.
   let files : Array[String] = []

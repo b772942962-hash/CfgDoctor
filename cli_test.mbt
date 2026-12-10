@@ -23,3 +23,39 @@ test "parse_args: invalid combinations are reported" {
   assert_true(@CfgDoctor.parse_args(["--clean", "a.cfg"]).error != "")
   assert_eq(@CfgDoctor.parse_args([]).error, "")
 }
+
+test "parse_args: reach command with flow options" {
+  let opts = @CfgDoctor.parse_args([
+    "reach", "examples/reachability.cfg", "--from", "192.168.1.50",
+    "--to", "198.51.100.10", "--proto", "tcp", "--dport", "443",
+    "--json",
+  ])
+  assert_eq(opts.error, "")
+  assert_eq(opts.command, "reach")
+  assert_eq(opts.from_ip, "192.168.1.50")
+  assert_eq(opts.to_ip, "198.51.100.10")
+  assert_eq(opts.proto, "tcp")
+  assert_eq(opts.dport, 443)
+  assert_true(opts.json)
+}
+
+test "parse_args: reach validation" {
+  assert_true(
+    @CfgDoctor.parse_args(["reach", "a.cfg", "--from", "192.168.1.1"])
+    .error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args([
+      "reach", "a.cfg", "--from", "bogus", "--to", "8.8.8.8",
+    ]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["a.cfg", "--from", "192.168.1.1"]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args([
+      "reach", "a.cfg", "--from", "192.168.1.1", "--to", "8.8.8.8",
+      "--proto", "sctp",
+    ]).error != "",
+  )
+}
