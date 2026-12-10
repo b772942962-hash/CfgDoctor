@@ -18,6 +18,8 @@ moon test                                            # run the test suite
 moon run cmd/main --target native -- examples/broken.cfg   # diagnose a file
 moon run cmd/main --target native -- --json examples/broken.cfg
 moon run cmd/main --target native -- --fix examples/broken.cfg
+moon run cmd/main --target native -- examples/          # batch-check a directory
+moon run cmd/main --target native -- a.cfg b.cfg        # batch-check files
 moon run cmd/main --target native -- --help
 moon run cmd/main                                    # built-in broken sample
 moon run cmd/main -- --clean                         # built-in clean sample
@@ -34,7 +36,10 @@ CfgDoctor found 7 issue(s):
 ...
 ```
 
-Example inputs live in `examples/broken.cfg` and `examples/clean.cfg`.
+Example inputs live in `examples/` (`broken.cfg`, `clean.cfg`, and
+`routing.cfg` with OSPF/BGP problems). Passing several files or a
+directory batch-checks them all and prints a per-file report plus a
+summary; `--json` then emits `[{"file": ..., "issues": [...]}, ...]`.
 
 ## Automatic repair (`--fix`)
 
@@ -109,6 +114,17 @@ A non-zero exit code fails the job when error-severity issues exist.
 | `vlan-interface-undefined` | warning | `interface Vlan<id>` without a matching `vlan <id>` |
 | `missing-description` | warning | Addressed interface without a description |
 | `missing-hostname` | warning | Configuration has no hostname |
+| `ospf-missing-router-id` | warning | OSPF process without a stable router-id |
+| `ospf-invalid-router-id` | error | OSPF router-id is not a valid IPv4 address |
+| `ospf-duplicate-router-id` | error | Two OSPF processes share one router-id |
+| `ospf-invalid-wildcard` | error | OSPF network wildcard mask is malformed (subnet mask pasted by mistake) |
+| `ospf-network-no-interface` | warning | OSPF network statement matches no interface; no adjacency will form |
+| `bgp-invalid-local-as` | error | `router bgp` with an invalid local AS |
+| `bgp-invalid-neighbor` | error | BGP neighbor address is not valid IPv4 |
+| `bgp-neighbor-no-remote-as` | error | BGP neighbor without remote-as can never establish |
+| `bgp-neighbor-is-local` | error | BGP neighbor address is a local interface address |
+| `bgp-ibgp-no-update-source` | warning | iBGP peer without update-source may flap |
+| `bgp-network-not-in-table` | warning | Advertised BGP network matches no connected subnet/static route |
 
 ## Library API
 
@@ -127,8 +143,8 @@ let code   = @CfgDoctor.exit_code_for(issues) // 0 or 1, for CI
 - `types.mbt` — parsed-config data model (keeps source line numbers)
 - `text.mbt` — tokenizing / parsing / JSON-escaping helpers
 - `ip.mbt` — IPv4 and subnet-mask arithmetic
-- `parse.mbt` — IOS-style config parser (hostname / interface / vlan / route / ACL)
-- `rules.mbt` — the 13 checks listed above
+- `parse.mbt` — IOS-style config parser (hostname / interface / vlan / route / ACL / OSPF / BGP)
+- `rules.mbt` — the 24 checks listed above
 - `report.mbt` — text/JSON reporters and exit-code mapping
 - `fix.mbt` — `--fix` automatic repair rewriting
 - `cli.mbt` — command-line argument parsing (unit-tested)
@@ -138,7 +154,7 @@ let code   = @CfgDoctor.exit_code_for(issues) // 0 or 1, for CI
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-OSPF/BGP basic checks, config diff mode, per-rule switches.
+config diff mode, per-rule switches, deeper OSPF/BGP checks.
 
 ## License
 
