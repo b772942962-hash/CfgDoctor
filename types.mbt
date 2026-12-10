@@ -1,0 +1,61 @@
+///|
+/// Core data model for a parsed network configuration.
+/// Every element keeps the 1-based source line it came from so that
+/// diagnostics can point back into the original text.
+
+///|
+pub struct InterfaceCfg {
+  name : String
+  line : Int
+  mut ip : String
+  mut mask : String
+  mut ip_line : Int
+  mut shutdown : Bool
+  mut description : String
+  mut acl_in : String
+  mut acl_out : String
+}
+
+///|
+pub struct RouteCfg {
+  network : String
+  mask : String
+  nexthop : String
+  line : Int
+}
+
+///|
+pub struct AclEntry {
+  acl : String
+  action : String // "permit" or "deny"
+  rest : String // everything after the action, space-joined
+  line : Int
+}
+
+///|
+pub struct VlanCfg {
+  id : Int
+  line : Int
+}
+
+///|
+pub struct Config {
+  interfaces : Array[InterfaceCfg]
+  routes : Array[RouteCfg]
+  acl_entries : Array[AclEntry]
+  vlans : Array[VlanCfg]
+}
+
+///|
+pub struct Issue {
+  rule : String
+  severity : String // "error" or "warning"
+  line : Int
+  message : String
+  fix : String
+}
+
+///|
+pub fn empty_config() -> Config {
+  { interfaces: [], routes: [], acl_entries: [], vlans: [] }
+}
