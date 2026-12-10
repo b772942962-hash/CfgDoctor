@@ -4,10 +4,14 @@ Network configuration checker and repair advisor written in MoonBit.
 
 CfgDoctor parses Cisco IOS-style configuration text, statically detects
 common configuration mistakes, and reports each problem with its line
-number plus a concrete fix suggestion. It is the deterministic
-verification layer for LLM/agent-based network configuration repair:
-a model proposes a config, CfgDoctor checks it — and `--fix` applies
-the repairs that are safe to automate.
+number plus a concrete fix suggestion. Beyond rule checking, it builds
+the device's routing table and **simulates packet forwarding**
+(longest-prefix match, next-hop recursion, ingress/egress ACL
+evaluation), so reachability questions get an explainable trace
+instead of a guess. It is the deterministic verification layer for
+LLM/agent-based network configuration repair: a model proposes a
+config, CfgDoctor checks it — and `--fix` applies the repairs that
+are safe to automate.
 
 ## Quick start
 
@@ -19,6 +23,8 @@ moon run cmd/main --target native -- examples/broken.cfg   # diagnose a file
 moon run cmd/main --target native -- --json examples/broken.cfg
 moon run cmd/main --target native -- --fix examples/broken.cfg
 moon run cmd/main --target native -- examples/          # batch-check a directory
+moon run cmd/main --target native -- reach examples/reachability.cfg --from 192.168.1.50 --to 198.51.100.10 --proto tcp --dport 443
+moon run cmd/main --target native -- --agent examples/broken.cfg
 moon run cmd/main --target native -- a.cfg b.cfg        # batch-check files
 moon run cmd/main --target native -- --help
 moon run cmd/main                                    # built-in broken sample
@@ -36,10 +42,67 @@ CfgDoctor found 7 issue(s):
 ...
 ```
 
-Example inputs live in `examples/` (`broken.cfg`, `clean.cfg`, and
-`routing.cfg` with OSPF/BGP problems). Passing several files or a
+Example inputs live in `examples/` (`broken.cfg`, `clean.cfg`,
+`routing.cfg` with OSPF/BGP problems, and `reachability.cfg` for the
+forwarding simulation below). Passing several files or a
 directory batch-checks them all and prints a per-file report plus a
 summary; `--json` then emits `[{"file": ..., "issues": [...]}, ...]`.
+
+## Reachability simulation (`reach`)
+
+Rule checks answer "is this config well-formed?"; `reach` answers
+"will this packet get through, and if not, where does it die?":
+
+```bash
+cfgdoctor reach examples/reachability.cfg \
+  --from 192.168.1.50 --to 198.51.100.10 --proto tcp --dport 443
+```
+
+```
+CfgDoctor reachability: reachable
+  flow: 192.168.1.50 -> 198.51.100.10 proto tcp dport 443
+  ingress interface GigabitEthernet0/0 (source in 192.168.1.0/24, line 4)
+  inbound ACL LAN-IN on GigabitEthernet0/0: permit (line 16)
+  route lookup 198.51.100.10 -> static 198.51.100.0/24 via 203.0.113.1 (line 22)
+  recurse: resolve next hop 203.0.113.1
+  route lookup 203.0.113.1 -> connected 203.0.113.0/30 via GigabitEthernet0/1 (line 9)
+  outbound ACL WAN-OUT on GigabitEthernet0/1: permit (line 19)
+  forward via GigabitEthernet0/1 to next hop 203.0.113.1
+```
+
+The simulation builds the routing table the device would actually
+install (connected subnets from up interfaces — a shutdown interface
+installs nothing — plus static routes), resolves the destination by
+longest-prefix match, recurses through static next hops until a
+connected egress interface is found, and evaluates ACLs first-match
+with the implicit deny. Verdicts are `reachable`, `blocked-by-acl`
+or `no-route`, each step cites the config line behind the decision,
+and `--json` emits the same trace for tooling. Exit code is 0 when
+reachable, 1 otherwise. `examples/reachability.cfg` demonstrates all
+three verdicts.
+
+## LLM/agent repair loop (`--agent`)
+
+`--agent` emits a versioned structured diagnosis
+(`cfgdoctor.agent/v1`) designed to be consumed by an LLM or agent:
+summary counts, per-issue rule/severity/line/fix, whether `--fix`
+can repair it safely (`auto_fixable`) or a decision is needed, and
+the exact commands to auto-repair and to re-verify:
+
+```bash
+cfgdoctor --agent router.cfg        # 1. diagnose (JSON)
+cfgdoctor --fix router.cfg > fixed.cfg   # 2a. auto-repair what's safe
+# 2b. the agent edits the remaining needs_decision issues itself,
+#     using each issue's line + fix hint
+cfgdoctor --agent fixed.cfg         # 3. verify; done when summary.errors == 0
+cfgdoctor reach fixed.cfg --from 192.168.1.50 --to 198.51.100.10 --proto tcp --dport 443
+                                    # 4. confirm the flow still passes
+```
+
+The deterministic checker stays in charge of "is it correct now?";
+the model only proposes edits. That separation is the point: an
+agent loop that grades its own homework with the same model that
+wrote it will happily converge on a broken config.
 
 ## Automatic repair (`--fix`)
 
@@ -69,7 +132,7 @@ fixing an already-fixed config returns it unchanged.
 | Code | Meaning |
 |---|---|
 | 0 | No error-severity issues (warnings alone do not fail) |
-| 1 | Error-severity issues found (with `--fix`: still present after repair) |
+| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable` |
 | 2 | Usage error or unreadable input file |
 
 ## CI integration
@@ -134,6 +197,10 @@ let report = @CfgDoctor.render_text(issues)   // human-readable
 let json   = @CfgDoctor.render_json(issues)   // for editors / CI / agents
 let fixed  = @CfgDoctor.fix_config(text)      // automatic repairs
 let code   = @CfgDoctor.exit_code_for(issues) // 0 or 1, for CI
+let agent  = @CfgDoctor.render_agent_json(issues, "router.cfg")
+let table  = @CfgDoctor.build_routing_table(cfg)
+let route  = @CfgDoctor.lookup_route(table, @CfgDoctor.parse_ipv4("8.8.8.8"))
+let flow   = @CfgDoctor.simulate_reach(cfg, "192.168.1.50", "198.51.100.10", "tcp", 443)
 ```
 
 `diagnose_text` and `diagnose_json` combine parse + check + render.
@@ -145,16 +212,22 @@ let code   = @CfgDoctor.exit_code_for(issues) // 0 or 1, for CI
 - `ip.mbt` — IPv4 and subnet-mask arithmetic
 - `parse.mbt` — IOS-style config parser (hostname / interface / vlan / route / ACL / OSPF / BGP)
 - `rules.mbt` — the 24 checks listed above
+- `routing.mbt` — routing-table construction + longest-prefix match
+- `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
+  egress ACL, explainable trace (text/JSON)
+- `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
 - `report.mbt` — text/JSON reporters and exit-code mapping
 - `fix.mbt` — `--fix` automatic repair rewriting
 - `cli.mbt` — command-line argument parsing (unit-tested)
 - `cmd/main/` — CLI entry point
-- `examples/` — broken and clean sample configurations
+- `examples/` — broken / clean / routing / reachability samples
 
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-config diff mode, per-rule switches, deeper OSPF/BGP checks.
+config diff mode (semantic change review on top of the forwarding
+simulation), per-rule switches, deeper OSPF/BGP checks, multi-device
+path simulation.
 
 ## License
 
