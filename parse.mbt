@@ -1,0 +1,90 @@
+///|
+/// Parser for Cisco IOS-style configuration text.
+///
+/// The grammar handled here is deliberately the subset that shows up in
+/// teaching labs and small-office configs:
+///
+///   interface <name>
+///     ip address <ip> <mask>
+///     description <text>
+///     ip access-group <acl> in|out
+///     shutdown | no shutdown
+///   vlan <id>
+///   ip route <network> <mask> <nexthop>
+///   access-list <name> permit|deny <...>
+///
+/// Unknown lines are ignored rather than rejected: a checker should
+/// still report what it understands in a config it only partly knows.
+
+///|
+pub fn parse_config(text : String) -> Config {
+  let cfg = empty_config()
+  let mut current_iface = -1 // index into cfg.interfaces, -1 = none
+  let mut line_no = 0
+  for raw in text.split("\n") {
+    line_no = line_no + 1
+    let tokens = tokenize(raw.to_owned())
+    if tokens.length() == 0 {
+      continue
+    }
+    let head = tokens[0]
+    if head == "!" || head == "end" {
+      current_iface = -1
+      continue
+    }
+    if head == "interface" && tokens.length() >= 2 {
+      cfg.interfaces.push({
+        name: tokens[1],
+        line: line_no,
+        ip: "",
+        mask: "",
+        ip_line: 0,
+        shutdown: false,
+        description: "",
+        acl_in: "",
+        acl_out: "",
+      })
+      current_iface = cfg.interfaces.length() - 1
+      continue
+    }
+    if head == "vlan" && tokens.length() >= 2 {
+      let id = parse_uint(tokens[1])
+      if id > 0 {
+        cfg.vlans.push({ id, line: line_no })
+      }
+      current_iface = -1
+      continue
+    }
+    if current_iface >= 0 {
+      parse_interface_line(cfg.interfaces[current_iface], tokens, line_no)
+    }
+  }
+  cfg
+}
+
+///|
+fn parse_interface_line(
+  iface : InterfaceCfg,
+  tokens : Array[String],
+  line_no : Int,
+) -> Unit {
+  if tokens[0] == "shutdown" {
+    iface.shutdown = true
+  } else if tokens[0] == "no" && tokens.length() >= 2 && tokens[1] == "shutdown" {
+    iface.shutdown = false
+  } else if tokens[0] == "description" {
+    iface.description = join_from(tokens, 1)
+  } else if
+    tokens[0] == "ip" && tokens.length() >= 4 && tokens[1] == "address" {
+    iface.ip = tokens[2]
+    iface.mask = tokens[3]
+    iface.ip_line = line_no
+  } else if
+    tokens[0] == "ip" && tokens.length() >= 4 && tokens[1] == "access-group" {
+    if tokens[3] == "in" {
+      iface.acl_in = tokens[2]
+    } else if tokens[3] == "out" {
+      iface.acl_out = tokens[2]
+    }
+  }
+}
