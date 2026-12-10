@@ -1,5 +1,6 @@
-// import {
-//   "b772942962-hash/CfgDoctor" @lib,
-// }
+import {
+  "b772942962-hash/CfgDoctor" @CfgDoctor,
+  "moonbitlang/core/env" @env,
+}
 
 pkgtype(kind: "executable")
