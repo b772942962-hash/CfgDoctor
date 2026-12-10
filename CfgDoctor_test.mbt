@@ -16,7 +16,7 @@ test "full clean config produces zero issues" {
 
 test "malformed address is reported as invalid-ip" {
   let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(
-    "interface Gi0/0\n description x\n ip address 999.1.1.1 255.255.255.0\n",
+    "hostname R1\ninterface Gi0/0\n description x\n ip address 999.1.1.1 255.255.255.0\n",
   ))
   assert_eq(issues.length(), 1)
   assert_eq(issues[0].rule, "invalid-ip")

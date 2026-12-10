@@ -10,6 +10,17 @@ pub fn check_config(cfg : Config) -> Array[Issue] {
   check_routes(cfg, issues)
   check_acls(cfg, issues)
   check_vlans(cfg, issues)
+  check_references(cfg, issues)
+  // Rule: no hostname makes the device hard to identify in audits.
+  if cfg.hostname == "" {
+    issues.push({
+      rule: "missing-hostname",
+      severity: "warning",
+      line: 1,
+      message: "configuration has no hostname",
+      fix: "hostname <device-name>",
+    })
+  }
   issues
 }
 
@@ -46,6 +57,19 @@ fn check_interfaces(cfg : Config, issues : Array[Issue]) -> Unit {
           message: "interface \{iface.name} mask \{iface.mask} is not a contiguous subnet mask",
           fix: "ip address \{iface.ip} 255.255.255.0",
         })
+      } else if prefix_len(mask) < 31 {
+        // Rule: host address equals the subnet network or broadcast
+        // address. /31 point-to-point and /32 host routes are exempt.
+        let host_bits = ip & (4294967295L - mask)
+        if host_bits == 0L || host_bits == 4294967295L - mask {
+          issues.push({
+            rule: "ip-is-network-address",
+            severity: "error",
+            line: iface.ip_line,
+            message: "interface \{iface.name} address \{iface.ip}/\{prefix_len(mask)} is the subnet network or broadcast address",
+            fix: "ip address <host-address-inside-the-subnet> \{iface.mask}",
+          })
+        }
       }
     }
   }
@@ -163,5 +187,67 @@ fn check_vlans(cfg : Config, issues : Array[Issue]) -> Unit {
         fix: "interface \{iface.name}\n description <purpose-of-this-link>",
       })
     }
+  }
+}
+
+///|
+/// Cross-reference checks: names used in one place must be defined
+/// in another.
+fn check_references(cfg : Config, issues : Array[Issue]) -> Unit {
+  let defined_acls : Array[String] = []
+  for entry in cfg.acl_entries {
+    if !defined_acls.contains(entry.acl) {
+      defined_acls.push(entry.acl)
+    }
+  }
+  for iface in cfg.interfaces {
+    // Rule: access-group pointing at an ACL that does not exist.
+    if iface.acl_in != "" && !defined_acls.contains(iface.acl_in) {
+      issues.push({
+        rule: "acl-undefined-reference",
+        severity: "error",
+        line: iface.acl_in_line,
+        message: "interface \{iface.name} applies access-list \{iface.acl_in} inbound, but it is never defined",
+        fix: "access-list \{iface.acl_in} permit <traffic-to-allow>",
+      })
+    }
+    if iface.acl_out != "" && !defined_acls.contains(iface.acl_out) {
+      issues.push({
+        rule: "acl-undefined-reference",
+        severity: "error",
+        line: iface.acl_out_line,
+        message: "interface \{iface.name} applies access-list \{iface.acl_out} outbound, but it is never defined",
+        fix: "access-list \{iface.acl_out} permit <traffic-to-allow>",
+      })
+    }
+    // Rule: SVI for a VLAN that is not defined anywhere.
+    let vlan_id = vlan_interface_id(iface.name)
+    if vlan_id > 0 {
+      let mut defined = false
+      for vlan in cfg.vlans {
+        if vlan.id == vlan_id {
+          defined = true
+        }
+      }
+      if !defined {
+        issues.push({
+          rule: "vlan-interface-undefined",
+          severity: "warning",
+          line: iface.line,
+          message: "interface \{iface.name} exists but vlan \{vlan_id} is not defined",
+          fix: "vlan \{vlan_id}",
+        })
+      }
+    }
+  }
+}
+
+///|
+/// "Vlan10" -> 10, anything else -> -1.
+fn vlan_interface_id(name : String) -> Int {
+  if name.has_prefix("Vlan") && name.length() > 4 {
+    parse_uint(name[4:].to_owned())
+  } else {
+    -1
   }
 }

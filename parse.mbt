@@ -9,6 +9,7 @@
 ///     description <text>
 ///     ip access-group <acl> in|out
 ///     shutdown | no shutdown
+///   hostname <name>
 ///   vlan <id>
 ///   ip route <network> <mask> <nexthop>
 ///   access-list <name> permit|deny <...>
@@ -32,6 +33,11 @@ pub fn parse_config(text : String) -> Config {
       current_iface = -1
       continue
     }
+    if head == "hostname" && tokens.length() >= 2 {
+      cfg.hostname = tokens[1]
+      current_iface = -1
+      continue
+    }
     if head == "interface" && tokens.length() >= 2 {
       cfg.interfaces.push({
         name: tokens[1],
@@ -42,7 +48,9 @@ pub fn parse_config(text : String) -> Config {
         shutdown: false,
         description: "",
         acl_in: "",
+        acl_in_line: 0,
         acl_out: "",
+        acl_out_line: 0,
       })
       current_iface = cfg.interfaces.length() - 1
       continue
@@ -104,8 +112,10 @@ fn parse_interface_line(
     tokens[0] == "ip" && tokens.length() >= 4 && tokens[1] == "access-group" {
     if tokens[3] == "in" {
       iface.acl_in = tokens[2]
+      iface.acl_in_line = line_no
     } else if tokens[3] == "out" {
       iface.acl_out = tokens[2]
+      iface.acl_out_line = line_no
     }
   }
 }

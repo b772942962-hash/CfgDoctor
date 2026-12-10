@@ -13,7 +13,9 @@ pub struct InterfaceCfg {
   mut shutdown : Bool
   mut description : String
   mut acl_in : String
+  mut acl_in_line : Int
   mut acl_out : String
+  mut acl_out_line : Int
 }
 
 ///|
@@ -40,6 +42,7 @@ pub struct VlanCfg {
 
 ///|
 pub struct Config {
+  mut hostname : String
   interfaces : Array[InterfaceCfg]
   routes : Array[RouteCfg]
   acl_entries : Array[AclEntry]
@@ -57,5 +60,5 @@ pub struct Issue {
 
 ///|
 pub fn empty_config() -> Config {
-  { interfaces: [], routes: [], acl_entries: [], vlans: [] }
+  { hostname: "", interfaces: [], routes: [], acl_entries: [], vlans: [] }
 }

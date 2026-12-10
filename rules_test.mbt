@@ -52,3 +52,40 @@ test "acl shadowing, unbound acl, duplicate vlan, missing description" {
   assert_true(names.contains("duplicate-vlan"))
   assert_true(names.contains("missing-description"))
 }
+
+test "undefined acl reference and undefined vlan interface are flagged" {
+  let names = rules_of(
+    "hostname SW1\n" +
+    "interface Gi0/0\n description x\n ip address 10.0.0.1 255.255.255.0\n" +
+    " ip access-group GHOST in\n" +
+    "interface Vlan20\n description svi\n ip address 10.0.20.1 255.255.255.0\n" +
+    "vlan 10\n",
+  )
+  assert_true(names.contains("acl-undefined-reference"))
+  assert_true(names.contains("vlan-interface-undefined"))
+  let ok = rules_of(
+    "hostname SW1\n" +
+    "interface Vlan10\n description svi\n ip address 10.0.10.1 255.255.255.0\n" +
+    " ip access-group EDGE in\n" +
+    "access-list EDGE permit ip any any\n" +
+    "vlan 10\n",
+  )
+  assert_false(ok.contains("acl-undefined-reference"))
+  assert_false(ok.contains("vlan-interface-undefined"))
+}
+
+test "missing hostname and network/broadcast address are flagged" {
+  let names = rules_of(
+    "interface Gi0/0\n description x\n ip address 192.168.1.0 255.255.255.0\n" +
+    "interface Gi0/1\n description y\n ip address 192.168.2.255 255.255.255.0\n",
+  )
+  assert_true(names.contains("missing-hostname"))
+  assert_true(names.contains("ip-is-network-address"))
+  // /31 point-to-point links may legitimately use both addresses
+  let p2p = rules_of(
+    "hostname R1\ninterface Gi0/0\n description p2p\n" +
+    " ip address 10.0.0.0 255.255.255.254\n",
+  )
+  assert_false(p2p.contains("ip-is-network-address"))
+  assert_false(p2p.contains("missing-hostname"))
+}

@@ -9,7 +9,7 @@ test "text report names the rule, line and fix" {
 
 test "clean config reports no issues" {
   let report = @CfgDoctor.diagnose_text(
-    "interface Gi0/0\n description uplink\n ip address 10.0.0.1 255.255.255.0\n no shutdown\n",
+    "hostname R1\ninterface Gi0/0\n description uplink\n ip address 10.0.0.1 255.255.255.0\n no shutdown\n",
   )
   assert_eq(report, "CfgDoctor: no issues found.\n")
 }
