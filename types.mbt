@@ -59,6 +59,24 @@ pub struct OspfCfg {
 }
 
 ///|
+pub struct BgpNeighbor {
+  ip : String
+  line : Int
+  mut remote_as : Int
+  mut remote_as_line : Int
+  mut update_source : String
+}
+
+///|
+pub struct BgpCfg {
+  local_as : Int
+  line : Int
+  mut router_id : String
+  neighbors : Array[BgpNeighbor]
+  networks : Array[String]
+}
+
+///|
 pub struct Config {
   mut hostname : String
   interfaces : Array[InterfaceCfg]
@@ -66,6 +84,7 @@ pub struct Config {
   acl_entries : Array[AclEntry]
   vlans : Array[VlanCfg]
   ospf : Array[OspfCfg]
+  bgp : Array[BgpCfg]
 }
 
 ///|
@@ -79,5 +98,5 @@ pub struct Issue {
 
 ///|
 pub fn empty_config() -> Config {
-  { hostname: "", interfaces: [], routes: [], acl_entries: [], vlans: [], ospf: [] }
+  { hostname: "", interfaces: [], routes: [], acl_entries: [], vlans: [], ospf: [], bgp: [] }
 }

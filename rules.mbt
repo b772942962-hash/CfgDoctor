@@ -12,6 +12,7 @@ pub fn check_config(cfg : Config) -> Array[Issue] {
   check_vlans(cfg, issues)
   check_references(cfg, issues)
   check_ospf(cfg, issues)
+  check_bgp(cfg, issues)
   // Rule: no hostname makes the device hard to identify in audits.
   if cfg.hostname == "" {
     issues.push({
@@ -325,6 +326,99 @@ fn check_ospf(cfg : Config, issues : Array[Issue]) -> Unit {
           line: b.router_id_line,
           message: "router-id \{b.router_id} is used by both ospf \{a.process_id} and ospf \{b.process_id}",
           fix: "router ospf \{b.process_id}\n router-id <unique-ip>",
+        })
+      }
+    }
+  }
+}
+
+///|
+/// BGP checks: neighbors that can never establish (no remote-as,
+/// malformed address, neighbor address equal to a local interface),
+/// iBGP peers without update-source (session flaps when the egress
+/// interface changes), and advertised networks with no matching
+/// route/interface.
+fn check_bgp(cfg : Config, issues : Array[Issue]) -> Unit {
+  for bgp in cfg.bgp {
+    if bgp.local_as <= 0 {
+      issues.push({
+        rule: "bgp-invalid-local-as",
+        severity: "error",
+        line: bgp.line,
+        message: "router bgp has invalid local AS number",
+        fix: "router bgp <local-as>",
+      })
+    }
+    for n in bgp.neighbors {
+      if parse_ipv4(n.ip) < 0L {
+        issues.push({
+          rule: "bgp-invalid-neighbor",
+          severity: "error",
+          line: n.line,
+          message: "bgp neighbor \{n.ip} is not a valid IPv4 address",
+          fix: "neighbor <peer-ip> remote-as <as>",
+        })
+        continue
+      }
+      if n.remote_as < 0 {
+        issues.push({
+          rule: "bgp-neighbor-no-remote-as",
+          severity: "error",
+          line: n.line,
+          message: "bgp neighbor \{n.ip} has no remote-as; the session can never establish",
+          fix: "neighbor \{n.ip} remote-as <peer-as>",
+        })
+        continue
+      }
+      // Peering with our own interface address is always a typo.
+      for iface in cfg.interfaces {
+        if iface.ip == n.ip {
+          issues.push({
+            rule: "bgp-neighbor-is-local",
+            severity: "error",
+            line: n.line,
+            message: "bgp neighbor \{n.ip} is the address of local interface \{iface.name}",
+            fix: "neighbor <peer-ip> remote-as \{n.remote_as}",
+          })
+        }
+      }
+      // iBGP without update-source: session source follows egress
+      // interface and drops when routing changes.
+      if n.remote_as == bgp.local_as && n.update_source == "" {
+        issues.push({
+          rule: "bgp-ibgp-no-update-source",
+          severity: "warning",
+          line: n.remote_as_line,
+          message: "iBGP neighbor \{n.ip} (AS \{n.remote_as}) has no update-source; the session may flap when the egress interface changes",
+          fix: "neighbor \{n.ip} update-source Loopback0",
+        })
+      }
+    }
+    // Advertised network must exist locally (interface subnet or
+    // static route), otherwise BGP silently does not originate it.
+    for network in bgp.networks {
+      let target = parse_ipv4(network)
+      let mut present = false
+      for iface in cfg.interfaces {
+        if iface.ip != "" &&
+          in_subnet(target, parse_ipv4(iface.ip), parse_ipv4(iface.mask)) &&
+          (target & parse_ipv4(iface.mask)) ==
+            (parse_ipv4(iface.ip) & parse_ipv4(iface.mask)) {
+          present = true
+        }
+      }
+      for route in cfg.routes {
+        if route.network == network {
+          present = true
+        }
+      }
+      if !present {
+        issues.push({
+          rule: "bgp-network-not-in-table",
+          severity: "warning",
+          line: bgp.line,
+          message: "bgp network \{network} matches no connected subnet or static route; it will not be advertised",
+          fix: "ip route \{network} <mask> Null0  (or remove the network statement)",
         })
       }
     }

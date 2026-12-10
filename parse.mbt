@@ -16,6 +16,11 @@
 ///   router ospf <pid>
 ///     router-id <ip>
 ///     network <network> <wildcard> area <area>
+///   router bgp <local-as>
+///     bgp router-id <ip>
+///     neighbor <ip> remote-as <as>
+///     neighbor <ip> update-source <iface>
+///     network <network> mask <mask>
 ///
 /// Unknown lines are ignored rather than rejected: a checker should
 /// still report what it understands in a config it only partly knows.
@@ -25,6 +30,7 @@ pub fn parse_config(text : String) -> Config {
   let cfg = empty_config()
   let mut current_iface = -1 // index into cfg.interfaces, -1 = none
   let mut current_ospf = -1
+  let mut current_bgp = -1
   let mut line_no = 0
   for raw in text.split("\n") {
     line_no = line_no + 1
@@ -36,12 +42,14 @@ pub fn parse_config(text : String) -> Config {
     if head == "!" || head == "end" {
       current_iface = -1
       current_ospf = -1
+      current_bgp = -1
       continue
     }
     if head == "hostname" && tokens.length() >= 2 {
       cfg.hostname = tokens[1]
       current_iface = -1
       current_ospf = -1
+      current_bgp = -1
       continue
     }
     if head == "interface" && tokens.length() >= 2 {
@@ -61,6 +69,7 @@ pub fn parse_config(text : String) -> Config {
       })
       current_iface = cfg.interfaces.length() - 1
       current_ospf = -1
+      current_bgp = -1
       continue
     }
     if head == "vlan" && tokens.length() >= 2 {
@@ -70,6 +79,7 @@ pub fn parse_config(text : String) -> Config {
       }
       current_iface = -1
       current_ospf = -1
+      current_bgp = -1
       continue
     }
     if
@@ -82,6 +92,7 @@ pub fn parse_config(text : String) -> Config {
       })
       current_iface = -1
       current_ospf = -1
+      current_bgp = -1
       continue
     }
     if head == "access-list" && tokens.length() >= 3 {
@@ -93,6 +104,7 @@ pub fn parse_config(text : String) -> Config {
       })
       current_iface = -1
       current_ospf = -1
+      current_bgp = -1
       continue
     }
     if
@@ -106,6 +118,24 @@ pub fn parse_config(text : String) -> Config {
       })
       current_ospf = cfg.ospf.length() - 1
       current_iface = -1
+      continue
+    }
+    if
+      head == "router" && tokens.length() >= 3 && tokens[1] == "bgp" {
+      cfg.bgp.push({
+        local_as: parse_uint(tokens[2]),
+        line: line_no,
+        router_id: "",
+        neighbors: [],
+        networks: [],
+      })
+      current_bgp = cfg.bgp.length() - 1
+      current_ospf = -1
+      current_iface = -1
+      continue
+    }
+    if current_bgp >= 0 {
+      parse_bgp_line(cfg.bgp[current_bgp], tokens, line_no)
       continue
     }
     if current_ospf >= 0 {
@@ -166,5 +196,45 @@ fn parse_ospf_line(
       area: tokens[4],
       line: line_no,
     })
+  }
+}
+
+///|
+fn bgp_neighbor(bgp : BgpCfg, ip : String, line_no : Int) -> BgpNeighbor {
+  for n in bgp.neighbors {
+    if n.ip == ip {
+      return n
+    }
+  }
+  let created : BgpNeighbor = {
+    ip,
+    line: line_no,
+    remote_as: -1,
+    remote_as_line: 0,
+    update_source: "",
+  }
+  bgp.neighbors.push(created)
+  created
+}
+
+///|
+fn parse_bgp_line(
+  bgp : BgpCfg,
+  tokens : Array[String],
+  line_no : Int,
+) -> Unit {
+  if
+    tokens[0] == "bgp" && tokens.length() >= 3 && tokens[1] == "router-id" {
+    bgp.router_id = tokens[2]
+  } else if tokens[0] == "neighbor" && tokens.length() >= 2 {
+    let n = bgp_neighbor(bgp, tokens[1], line_no)
+    if tokens.length() >= 4 && tokens[2] == "remote-as" {
+      n.remote_as = parse_uint(tokens[3])
+      n.remote_as_line = line_no
+    } else if tokens.length() >= 4 && tokens[2] == "update-source" {
+      n.update_source = tokens[3]
+    }
+  } else if tokens[0] == "network" && tokens.length() >= 2 {
+    bgp.networks.push(tokens[1])
   }
 }

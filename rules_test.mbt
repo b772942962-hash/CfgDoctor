@@ -116,3 +116,31 @@ test "ospf checks: router-id, wildcard and unmatched network" {
   )
   assert_true(dup.contains("ospf-duplicate-router-id"))
 }
+
+test "bgp checks: remote-as, local neighbor, ibgp source, network" {
+  let names = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 10.0.0.1 255.255.255.0\n" +
+    "router bgp 65001\n" +
+    " neighbor 10.0.0.2\n" +
+    " neighbor 10.0.0.1 remote-as 65002\n" +
+    " neighbor 10.0.0.3 remote-as 65001\n" +
+    " network 172.16.0.0 mask 255.255.0.0\n",
+  )
+  assert_true(names.contains("bgp-neighbor-no-remote-as"))
+  assert_true(names.contains("bgp-neighbor-is-local"))
+  assert_true(names.contains("bgp-ibgp-no-update-source"))
+  assert_true(names.contains("bgp-network-not-in-table"))
+  let ok = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 10.0.0.1 255.255.255.0\n" +
+    "router bgp 65001\n" +
+    " neighbor 10.0.0.2 remote-as 65002\n" +
+    " neighbor 10.0.0.3 remote-as 65001\n" +
+    " neighbor 10.0.0.3 update-source Loopback0\n" +
+    " network 10.0.0.0 mask 255.255.255.0\n",
+  )
+  assert_false(ok.contains("bgp-neighbor-no-remote-as"))
+  assert_false(ok.contains("bgp-ibgp-no-update-source"))
+  assert_false(ok.contains("bgp-network-not-in-table"))
+}
