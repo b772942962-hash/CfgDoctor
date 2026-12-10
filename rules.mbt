@@ -11,6 +11,7 @@ pub fn check_config(cfg : Config) -> Array[Issue] {
   check_acls(cfg, issues)
   check_vlans(cfg, issues)
   check_references(cfg, issues)
+  check_ospf(cfg, issues)
   // Rule: no hostname makes the device hard to identify in audits.
   if cfg.hostname == "" {
     issues.push({
@@ -249,5 +250,83 @@ fn vlan_interface_id(name : String) -> Int {
     parse_uint(name[4:].to_owned())
   } else {
     -1
+  }
+}
+
+///|
+/// OSPF checks: a process without a stable router-id, malformed
+/// wildcard masks, and network statements that match no interface
+/// (the classic "OSPF is configured but no adjacency forms" cause).
+fn check_ospf(cfg : Config, issues : Array[Issue]) -> Unit {
+  for proc in cfg.ospf {
+    if proc.router_id == "" {
+      issues.push({
+        rule: "ospf-missing-router-id",
+        severity: "warning",
+        line: proc.line,
+        message: "router ospf \{proc.process_id} has no router-id; the highest interface address will be used and may change",
+        fix: "router ospf \{proc.process_id}\n router-id <stable-ip>",
+      })
+    } else if parse_ipv4(proc.router_id) < 0L {
+      issues.push({
+        rule: "ospf-invalid-router-id",
+        severity: "error",
+        line: proc.router_id_line,
+        message: "router ospf \{proc.process_id} router-id \{proc.router_id} is not a valid IPv4 address",
+        fix: "router-id <valid-ip>",
+      })
+    }
+    for net in proc.networks {
+      let wildcard = parse_ipv4(net.wildcard)
+      // A wildcard mask must be of the form 2^k - 1 (low bits set),
+      // e.g. 0.0.0.255; 0.0.255.0 almost always means the author
+      // pasted a subnet mask by mistake.
+      if wildcard < 0L || (wildcard & (wildcard + 1L)) != 0L {
+        issues.push({
+          rule: "ospf-invalid-wildcard",
+          severity: "error",
+          line: net.line,
+          message: "ospf network \{net.network} wildcard \{net.wildcard} is not a valid wildcard mask",
+          fix: "network \{net.network} 0.0.0.255 area \{net.area}",
+        })
+        continue
+      }
+      let network = parse_ipv4(net.network)
+      let mut matched = false
+      for iface in cfg.interfaces {
+        if iface.ip != "" {
+          let ip = parse_ipv4(iface.ip)
+          if ip >= 0L && (ip & (4294967295L - wildcard)) ==
+            (network & (4294967295L - wildcard)) {
+            matched = true
+          }
+        }
+      }
+      if !matched {
+        issues.push({
+          rule: "ospf-network-no-interface",
+          severity: "warning",
+          line: net.line,
+          message: "ospf network \{net.network} \{net.wildcard} area \{net.area} matches no interface address; OSPF will not run on any link for this statement",
+          fix: "network <connected-subnet> <wildcard> area \{net.area}",
+        })
+      }
+    }
+  }
+  // Two OSPF processes sharing one router-id confuse adjacency state.
+  for i = 0; i < cfg.ospf.length(); i = i + 1 {
+    for j = i + 1; j < cfg.ospf.length(); j = j + 1 {
+      let a = cfg.ospf[i]
+      let b = cfg.ospf[j]
+      if a.router_id != "" && a.router_id == b.router_id {
+        issues.push({
+          rule: "ospf-duplicate-router-id",
+          severity: "error",
+          line: b.router_id_line,
+          message: "router-id \{b.router_id} is used by both ospf \{a.process_id} and ospf \{b.process_id}",
+          fix: "router ospf \{b.process_id}\n router-id <unique-ip>",
+        })
+      }
+    }
   }
 }

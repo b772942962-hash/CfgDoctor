@@ -13,6 +13,9 @@
 ///   vlan <id>
 ///   ip route <network> <mask> <nexthop>
 ///   access-list <name> permit|deny <...>
+///   router ospf <pid>
+///     router-id <ip>
+///     network <network> <wildcard> area <area>
 ///
 /// Unknown lines are ignored rather than rejected: a checker should
 /// still report what it understands in a config it only partly knows.
@@ -21,6 +24,7 @@
 pub fn parse_config(text : String) -> Config {
   let cfg = empty_config()
   let mut current_iface = -1 // index into cfg.interfaces, -1 = none
+  let mut current_ospf = -1
   let mut line_no = 0
   for raw in text.split("\n") {
     line_no = line_no + 1
@@ -31,11 +35,13 @@ pub fn parse_config(text : String) -> Config {
     let head = tokens[0]
     if head == "!" || head == "end" {
       current_iface = -1
+      current_ospf = -1
       continue
     }
     if head == "hostname" && tokens.length() >= 2 {
       cfg.hostname = tokens[1]
       current_iface = -1
+      current_ospf = -1
       continue
     }
     if head == "interface" && tokens.length() >= 2 {
@@ -54,6 +60,7 @@ pub fn parse_config(text : String) -> Config {
         acl_out_line: 0,
       })
       current_iface = cfg.interfaces.length() - 1
+      current_ospf = -1
       continue
     }
     if head == "vlan" && tokens.length() >= 2 {
@@ -62,6 +69,7 @@ pub fn parse_config(text : String) -> Config {
         cfg.vlans.push({ id, line: line_no })
       }
       current_iface = -1
+      current_ospf = -1
       continue
     }
     if
@@ -73,6 +81,7 @@ pub fn parse_config(text : String) -> Config {
         line: line_no,
       })
       current_iface = -1
+      current_ospf = -1
       continue
     }
     if head == "access-list" && tokens.length() >= 3 {
@@ -83,6 +92,24 @@ pub fn parse_config(text : String) -> Config {
         line: line_no,
       })
       current_iface = -1
+      current_ospf = -1
+      continue
+    }
+    if
+      head == "router" && tokens.length() >= 3 && tokens[1] == "ospf" {
+      cfg.ospf.push({
+        process_id: parse_uint(tokens[2]),
+        line: line_no,
+        router_id: "",
+        router_id_line: 0,
+        networks: [],
+      })
+      current_ospf = cfg.ospf.length() - 1
+      current_iface = -1
+      continue
+    }
+    if current_ospf >= 0 {
+      parse_ospf_line(cfg.ospf[current_ospf], tokens, line_no)
       continue
     }
     if current_iface >= 0 {
@@ -119,5 +146,25 @@ fn parse_interface_line(
       iface.acl_out = tokens[2]
       iface.acl_out_line = line_no
     }
+  }
+}
+
+///|
+fn parse_ospf_line(
+  ospf : OspfCfg,
+  tokens : Array[String],
+  line_no : Int,
+) -> Unit {
+  if tokens[0] == "router-id" && tokens.length() >= 2 {
+    ospf.router_id = tokens[1]
+    ospf.router_id_line = line_no
+  } else if
+    tokens[0] == "network" && tokens.length() >= 5 && tokens[3] == "area" {
+    ospf.networks.push({
+      network: tokens[1],
+      wildcard: tokens[2],
+      area: tokens[4],
+      line: line_no,
+    })
   }
 }

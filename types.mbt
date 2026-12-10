@@ -42,12 +42,30 @@ pub struct VlanCfg {
 }
 
 ///|
+pub struct OspfNetwork {
+  network : String
+  wildcard : String
+  area : String
+  line : Int
+}
+
+///|
+pub struct OspfCfg {
+  process_id : Int
+  line : Int
+  mut router_id : String
+  mut router_id_line : Int
+  networks : Array[OspfNetwork]
+}
+
+///|
 pub struct Config {
   mut hostname : String
   interfaces : Array[InterfaceCfg]
   routes : Array[RouteCfg]
   acl_entries : Array[AclEntry]
   vlans : Array[VlanCfg]
+  ospf : Array[OspfCfg]
 }
 
 ///|
@@ -61,5 +79,5 @@ pub struct Issue {
 
 ///|
 pub fn empty_config() -> Config {
-  { hostname: "", interfaces: [], routes: [], acl_entries: [], vlans: [] }
+  { hostname: "", interfaces: [], routes: [], acl_entries: [], vlans: [], ospf: [] }
 }

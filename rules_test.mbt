@@ -89,3 +89,30 @@ test "missing hostname and network/broadcast address are flagged" {
   assert_false(p2p.contains("ip-is-network-address"))
   assert_false(p2p.contains("missing-hostname"))
 }
+
+test "ospf checks: router-id, wildcard and unmatched network" {
+  let names = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n" +
+    "router ospf 1\n" +
+    " network 192.168.1.0 0.0.0.255 area 0\n" +
+    " network 10.0.0.0 0.0.255.0 area 0\n" +
+    " network 172.16.0.0 0.0.0.255 area 1\n",
+  )
+  assert_true(names.contains("ospf-missing-router-id"))
+  assert_true(names.contains("ospf-invalid-wildcard"))
+  assert_true(names.contains("ospf-network-no-interface"))
+  let ok = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n" +
+    "router ospf 1\n router-id 1.1.1.1\n" +
+    " network 192.168.1.0 0.0.0.255 area 0\n",
+  )
+  assert_false(ok.contains("ospf-missing-router-id"))
+  assert_false(ok.contains("ospf-network-no-interface"))
+  let dup = rules_of(
+    "hostname R1\nrouter ospf 1\n router-id 1.1.1.1\n" +
+    "router ospf 2\n router-id 1.1.1.1\n",
+  )
+  assert_true(dup.contains("ospf-duplicate-router-id"))
+}
