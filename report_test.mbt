@@ -35,3 +35,21 @@ test "exit code is 1 only when an error-severity issue exists" {
   assert_eq(@CfgDoctor.exit_code_for(warnings), 0)
   assert_eq(@CfgDoctor.exit_code_for([]), 0)
 }
+
+test "batch reports summarize multiple files" {
+  let files : Array[@CfgDoctor.FileIssues] = [
+    {
+      file: "a.cfg",
+      issues: @CfgDoctor.check_config(
+        @CfgDoctor.parse_config("interface Gi0/0\n shutdown\n ip address 10.0.0.1 255.255.255.0\n"),
+      ),
+    },
+    { file: "b.cfg", issues: ([] : Array[@CfgDoctor.Issue]) },
+  ]
+  let text = @CfgDoctor.render_text_multi(files)
+  assert_true(text.contains("== a.cfg =="))
+  assert_true(text.contains("2 file(s)"))
+  let json = @CfgDoctor.render_json_multi(files)
+  assert_true(json.contains("\"file\": \"a.cfg\""))
+  assert_true(json.contains("\"file\": \"b.cfg\""))
+}

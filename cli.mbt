@@ -4,7 +4,7 @@
 
 ///|
 pub struct CliOptions {
-  path : String // config file to diagnose, "" = built-in sample
+  paths : Array[String] // config files/directories, [] = built-in sample
   json : Bool
   fix : Bool
   clean : Bool // diagnose the built-in clean sample instead
@@ -17,22 +17,24 @@ pub fn usage_text() -> String {
   "CfgDoctor - network configuration checker and repair advisor\n" +
   "\n" +
   "Usage:\n" +
-  "  cfgdoctor [options] [config-file]\n" +
+  "  cfgdoctor [options] [config-file-or-dir ...]\n" +
   "\n" +
   "Arguments:\n" +
-  "  config-file   IOS-style config file to diagnose\n" +
-  "                (omit to diagnose the built-in broken sample)\n" +
+  "  config-file-or-dir   IOS-style config file(s) to diagnose;\n" +
+  "                       directories are scanned for *.cfg/*.conf/*.txt\n" +
+  "                       (omit to diagnose the built-in broken sample)\n" +
   "\n" +
   "Options:\n" +
   "  --json        print the report as JSON (for editors / CI / agents)\n" +
   "  --fix         print the config with automatic repairs applied\n" +
+  "                (single file only)\n" +
   "  --clean       diagnose the built-in clean sample\n" +
   "  -h, --help    show this help\n"
 }
 
 ///|
 pub fn parse_args(args : Array[String]) -> CliOptions {
-  let mut path = ""
+  let paths : Array[String] = []
   let mut json = false
   let mut fix = false
   let mut clean = false
@@ -49,14 +51,22 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
       help = true
     } else if arg.has_prefix("-") {
       error = "unknown option: " + arg
-    } else if path != "" {
-      error = "expected at most one config file, got extra: " + arg
     } else {
-      path = arg
+      paths.push(arg)
     }
   }
-  if path != "" && clean {
-    error = "--clean cannot be combined with a config file"
+  if paths.length() > 0 && clean {
+    error = "--clean cannot be combined with config files"
   }
-  { path, json, fix, clean, help, error }
+  if fix && paths.length() > 1 {
+    error = "--fix works on a single config file"
+  }
+  { paths, json, fix, clean, help, error }
+}
+
+///|
+/// Whether a directory entry looks like a config file worth checking.
+pub fn is_config_filename(name : String) -> Bool {
+  name.has_suffix(".cfg") || name.has_suffix(".conf") ||
+  name.has_suffix(".txt")
 }

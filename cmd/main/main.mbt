@@ -55,31 +55,105 @@ fn main {
     println(@CfgDoctor.usage_text())
     @env.exit(2)
   }
-  let mut text = broken_sample
-  if opts.clean {
-    text = clean_sample
-  } else if opts.path != "" {
-    text = try @fs.read_file_to_string(opts.path) catch {
-      _ => {
-        println("cfgdoctor: cannot read file: " + opts.path)
-        @env.exit(2)
+  // Expand directories into their config files (sorted for stable
+  // output); plain files pass through in argument order.
+  let files : Array[String] = []
+  for path in opts.paths {
+    let is_dir = try @fs.is_dir(path) catch { _ => false }
+    if is_dir {
+      let entries = try @fs.read_dir(path) catch {
+        _ => {
+          println("cfgdoctor: cannot read directory: " + path)
+          @env.exit(2)
+        }
       }
+      let names : Array[String] = []
+      for entry in entries {
+        if @CfgDoctor.is_config_filename(entry) {
+          names.push(entry)
+        }
+      }
+      sort_strings(names)
+      let prefix = if path.has_suffix("/") { path } else { path + "/" }
+      for name in names {
+        files.push(prefix + name)
+      }
+    } else {
+      files.push(path)
     }
   }
+  if files.length() == 0 && opts.paths.length() > 0 {
+    println("cfgdoctor: no config files found in given path(s)")
+    @env.exit(2)
+  }
   if opts.fix {
+    let mut text = broken_sample
+    if opts.clean {
+      text = clean_sample
+    } else if files.length() == 1 {
+      text = read_or_exit(files[0])
+    }
     let fixed = @CfgDoctor.fix_config(text)
     println(fixed)
     // Exit code reflects what remains after automatic repair.
     let remaining = @CfgDoctor.check_config(@CfgDoctor.parse_config(fixed))
     @env.exit(@CfgDoctor.exit_code_for(remaining))
   }
-  let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
+  if files.length() == 0 {
+    let text = if opts.clean { clean_sample } else { broken_sample }
+    let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
+    if opts.json {
+      println(@CfgDoctor.render_json(issues))
+    } else {
+      println(@CfgDoctor.render_text(issues))
+    }
+    @env.exit(@CfgDoctor.exit_code_for(issues))
+  }
+  let reports : Array[@CfgDoctor.FileIssues] = []
+  let mut worst = 0
+  for file in files {
+    let text = read_or_exit(file)
+    let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
+    if @CfgDoctor.exit_code_for(issues) > worst {
+      worst = @CfgDoctor.exit_code_for(issues)
+    }
+    reports.push({ file, issues })
+  }
   if opts.json {
-    println(@CfgDoctor.render_json(issues))
+    if reports.length() == 1 {
+      println(@CfgDoctor.render_json(reports[0].issues))
+    } else {
+      println(@CfgDoctor.render_json_multi(reports))
+    }
+  } else if reports.length() == 1 {
+    println(@CfgDoctor.render_text(reports[0].issues))
   } else {
-    println(@CfgDoctor.render_text(issues))
+    println(@CfgDoctor.render_text_multi(reports))
   }
   // Exit codes: 0 = no errors, 1 = error-severity issues found,
-  // 2 = usage error / unreadable file (handled above).
-  @env.exit(@CfgDoctor.exit_code_for(issues))
+  // 2 = usage error / unreadable input (handled above).
+  @env.exit(worst)
+}
+
+///|
+fn read_or_exit(path : String) -> String {
+  try @fs.read_file_to_string(path) catch {
+    _ => {
+      println("cfgdoctor: cannot read file: " + path)
+      @env.exit(2)
+    }
+  }
+}
+
+///|
+fn sort_strings(items : Array[String]) -> Unit {
+  for i = 1; i < items.length(); i = i + 1 {
+    let mut j = i
+    while j > 0 && items[j] < items[j - 1] {
+      let tmp = items[j]
+      items[j] = items[j - 1]
+      items[j - 1] = tmp
+      j = j - 1
+    }
+  }
 }

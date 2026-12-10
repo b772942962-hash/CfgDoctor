@@ -80,3 +80,49 @@ pub fn exit_code_for(issues : Array[Issue]) -> Int {
   }
   0
 }
+
+///|
+/// Issues for one file, for batch (multi-file / directory) reports.
+pub(all) struct FileIssues {
+  file : String
+  issues : Array[Issue]
+}
+
+///|
+/// Batch text report: one section per file plus a summary line.
+pub fn render_text_multi(files : Array[FileIssues]) -> String {
+  let mut out = ""
+  let mut total = 0
+  let mut errors = 0
+  for f in files {
+    total = total + f.issues.length()
+    for issue in f.issues {
+      if issue.severity == "error" {
+        errors = errors + 1
+      }
+    }
+    out = out + "== " + f.file + " ==\n" + render_text(f.issues) + "\n"
+  }
+  out +
+  "CfgDoctor summary: \{files.length()} file(s), \{total} issue(s), \{errors} error(s).\n"
+}
+
+///|
+/// Batch JSON report: [{"file": ..., "issues": [...]}, ...]
+pub fn render_json_multi(files : Array[FileIssues]) -> String {
+  let mut out = "["
+  let mut first_file = true
+  for f in files {
+    if !first_file {
+      out = out + ","
+    }
+    first_file = false
+    out = out +
+      "\n  {\"file\": \"" + json_escape(f.file) + "\", \"issues\": " +
+      render_json(f.issues).trim().to_owned() + "}"
+  }
+  if files.length() > 0 {
+    out = out + "\n"
+  }
+  out + "]\n"
+}
