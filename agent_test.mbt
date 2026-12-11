@@ -14,6 +14,8 @@ test "agent diagnosis: schema, summary counts and verify command" {
   // shutdown-with-ip is auto-fixable; unreachable next hop is not.
   assert_true(@CfgDoctor.is_auto_fixable("shutdown-with-ip"))
   assert_false(@CfgDoctor.is_auto_fixable("route-nexthop-unreachable"))
+  // invalid-mask needs the addressing plan; never auto-guessed
+  assert_false(@CfgDoctor.is_auto_fixable("invalid-mask"))
   assert_true(json.contains("\"auto_fixable\": true"))
   assert_true(json.contains("\"auto_fixable\": false"))
 }

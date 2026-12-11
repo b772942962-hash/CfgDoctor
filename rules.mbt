@@ -57,7 +57,10 @@ fn check_interfaces(cfg : Config, issues : Array[Issue]) -> Unit {
           severity: "error",
           line: iface.ip_line,
           message: "interface \{iface.name} mask \{iface.mask} is not a contiguous subnet mask",
-          fix: "ip address \{iface.ip} 255.255.255.0",
+          // No mask is suggested: without the addressing plan
+          // there is no basis for picking one (a guessed /24
+          // silently changes the subnet). Human decision.
+          fix: "ip address \{iface.ip} <mask-from-the-addressing-plan>",
         })
       } else if prefix_len(mask) < 31 {
         // Rule: host address equals the subnet network or broadcast

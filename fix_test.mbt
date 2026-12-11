@@ -34,7 +34,10 @@ test "fix is idempotent and leaves clean configs untouched" {
   let once = @CfgDoctor.fix_config(broken)
   assert_eq(@CfgDoctor.fix_config(once), once)
   assert_true(once.contains("hostname Router"))
-  assert_true(once.contains("255.255.255.0"))
+  // invalid-mask is NOT auto-repaired: no mask is guessed, the
+  // original line stays and the issue is listed as unresolved
+  assert_true(once.contains("ip address 10.0.0.1 255.255.0.255"))
+  assert_true(once.contains("invalid-mask"))
   // unreachable next hop needs a human: kept, and listed as unresolved
   assert_true(once.contains("ip route 0.0.0.0 0.0.0.0 10.9.9.1"))
   assert_true(once.contains("! CfgDoctor: unresolved"))

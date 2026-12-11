@@ -17,7 +17,7 @@
 /// Keep in sync with fix.mbt / README's automatic-repair table.
 pub fn is_auto_fixable(rule : String) -> Bool {
   rule == "shutdown-with-ip" || rule == "duplicate-ip" ||
-  rule == "invalid-mask" || rule == "duplicate-vlan" ||
+  rule == "duplicate-vlan" ||
   rule == "acl-shadowed-entry" || rule == "missing-description" ||
   rule == "missing-hostname" || rule == "vlan-interface-undefined"
 }

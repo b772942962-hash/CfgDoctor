@@ -6,14 +6,16 @@
 /// change on a live device is worse than a reported problem):
 /// - shutdown-with-ip:      "shutdown" becomes "no shutdown"
 /// - duplicate-ip:          later address line is commented out
-/// - invalid-mask:          mask replaced with 255.255.255.0
 /// - duplicate-vlan:        later vlan block line is commented out
 /// - acl-shadowed-entry:    unreachable entry is commented out
 /// - missing-description:   placeholder description inserted
 /// - missing-hostname:      placeholder hostname prepended
 /// - vlan-interface-undefined: missing "vlan <id>" appended
-/// Everything else (unreachable next hop, undefined ACL, network
-/// address, malformed IP, unbound ACL) needs a human decision, so
+/// Everything else (unreachable/looping next hop, undefined ACL,
+/// network address, malformed IP, unbound ACL, and invalid-mask:
+/// the correct mask comes from the addressing plan, which a
+/// single config does not contain, so guessing one - say /24 -
+/// would silently renumber the subnet) needs a human decision, so
 /// it is left untouched and listed in a trailing comment block.
 /// Commented-out lines keep their original text after "! " so the
 /// change is easy to review and revert. fix_config is idempotent:
@@ -55,16 +57,6 @@ pub fn fix_config(text : String) -> String {
           lines[issue.line - 1].trim().to_owned(),
         )
       }
-      "invalid-mask" =>
-        for iface in cfg.interfaces {
-          if iface.ip_line == issue.line {
-            replace_at.push(issue.line)
-            replace_with.push(
-              " ip address " + iface.ip + " 255.255.255.0" +
-              " ! CfgDoctor: was " + iface.mask,
-            )
-          }
-        }
       "missing-description" => {
         insert_after.push(issue.line)
         insert_text.push(" description TODO: describe this link")
