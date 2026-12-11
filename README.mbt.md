@@ -154,15 +154,17 @@ to a device.
 |---|---|
 | `shutdown-with-ip` | `shutdown` becomes `no shutdown` |
 | `duplicate-ip` | later address line commented out (original kept) |
-| `invalid-mask` | mask replaced with `255.255.255.0`, old mask noted |
 | `duplicate-vlan` | later `vlan` line commented out |
 | `acl-shadowed-entry` | unreachable entry commented out |
 | `missing-description` | placeholder `description TODO: ...` inserted |
 | `missing-hostname` | placeholder `hostname Router` prepended |
 | `vlan-interface-undefined` | missing `vlan <id>` definition appended |
 
-Issues that need a human decision (unreachable next hop, undefined
-ACL reference, network/broadcast address, malformed IP, unbound ACL)
+Issues that need a human decision (unreachable/looping next hop,
+undefined ACL reference, network/broadcast address, malformed IP,
+unbound ACL, and `invalid-mask` — the right mask comes from the
+addressing plan, which a single config does not contain, so CfgDoctor
+never guesses one; a guessed /24 would silently renumber the subnet)
 are **not** changed; they are listed in a trailing
 `! CfgDoctor: unresolved` comment block. `--fix` is idempotent:
 fixing an already-fixed config returns it unchanged.
@@ -209,7 +211,8 @@ A non-zero exit code fails the job when error-severity issues exist.
 | `invalid-ip` | error | Malformed IPv4 address |
 | `invalid-mask` | error | Subnet mask with non-contiguous one-bits |
 | `ip-is-network-address` | error | Interface address is the subnet network/broadcast address (/31, /32 exempt) |
-| `route-nexthop-unreachable` | error | Static-route next hop is on no connected subnet |
+| `route-nexthop-unreachable` | error | Static-route next hop is on no connected subnet and no other static route resolves it |
+| `route-nexthop-loop` | error | Recursive next-hop resolution loops and never reaches a connected subnet |
 | `acl-undefined-reference` | error | Interface applies an ACL that is never defined |
 | `acl-shadowed-entry` | warning | ACL entry after `deny ip any any` can never match |
 | `acl-unbound` | warning | ACL defined but applied to no interface |
@@ -228,6 +231,55 @@ A non-zero exit code fails the job when error-severity issues exist.
 | `bgp-neighbor-is-local` | error | BGP neighbor address is a local interface address |
 | `bgp-ibgp-no-update-source` | warning | iBGP peer without update-source may flap |
 | `bgp-network-not-in-table` | warning | Advertised BGP network matches no connected subnet/static route |
+
+## Assumptions: when each verdict holds
+
+CfgDoctor reads **one device's configuration text**. It has no
+topology, no addressing plan, and no live device state, so every
+verdict below states the condition it depends on. Where the config
+alone cannot justify a conclusion, CfgDoctor reports and asks
+instead of guessing.
+
+- **Single-device view.** Checks see only what this config declares.
+  A neighbor, subnet, or ACL that exists on another device but is
+  not referenced here is invisible; conversely, "undefined" means
+  undefined *in this file*, which is exactly the typo class these
+  rules target.
+- **Recursive static routes are legal.** `route-nexthop-unreachable`
+  fires only when next-hop resolution — following other static
+  routes by longest-prefix match, default route included — dead-ends
+  without reaching a connected subnet. If the chain revisits a next
+  hop, `route-nexthop-loop` fires instead. A route cannot resolve
+  its own next hop, and shutdown interfaces install no connected
+  route, so their subnets do not terminate a chain.
+- **Dynamic routing is not modeled.** OSPF/BGP are checked for
+  configuration sanity (router-id, wildcard, remote-as, ...), but
+  routes they would learn at runtime are not simulated. A static
+  next hop that only a dynamic route would resolve is reported
+  unreachable under this assumption; treat that verdict as "not
+  resolvable from this config alone".
+- **Masks are never guessed.** `invalid-mask` is an error with no
+  automatic repair and no suggested mask: the correct mask is a
+  property of the addressing plan, not of the broken line, and
+  substituting a conventional /24 would silently change the subnet
+  boundary. The fix hint asks for the planned mask.
+- **Automatic repair only where the repair is forced.**
+  `--fix` rewrites a line only when the config itself determines
+  the correction (un-shutdown an addressed interface, comment out
+  a duplicate, insert a placeholder description/hostname, add a
+  missing VLAN definition). Anything requiring outside knowledge —
+  addressing plan, topology, intent — is left untouched and listed
+  as unresolved. Placeholders (`hostname Router`, `description
+  TODO: ...`) are marked as such and are meant to be renamed.
+- **Reachability/diff simulate this device only.** `reach` walks
+  ingress ACL -> route lookup (with next-hop recursion) -> egress
+  ACL on the parsed config; it does not model the next device, NAT,
+  policy routing, or dynamic-route state. `diff` probe verdicts
+  inherit the same boundary.
+- **Warnings are audit heuristics, not errors.** Missing
+  hostname/description, unbound ACL, iBGP without update-source and
+  similar warnings flag configurations that work but are hard to
+  operate; they never affect the exit code on their own.
 
 ## Library API
 
@@ -252,7 +304,7 @@ let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
 - `text.mbt` — tokenizing / parsing / JSON-escaping helpers
 - `ip.mbt` — IPv4 and subnet-mask arithmetic
 - `parse.mbt` — IOS-style config parser (hostname / interface / vlan / route / ACL / OSPF / BGP)
-- `rules.mbt` — the 24 checks listed above
+- `rules.mbt` — the 25 checks listed above
 - `routing.mbt` — routing-table construction + longest-prefix match
 - `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
   egress ACL, explainable trace (text/JSON)
