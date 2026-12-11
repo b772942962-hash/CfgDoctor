@@ -72,6 +72,25 @@ fn main {
     // 0 = reachable, 1 = blocked-by-acl / no-route.
     @env.exit(if result.verdict == "reachable" { 0 } else { 1 })
   }
+  if opts.command == "diff" {
+    let old_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[0]))
+    let new_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[1]))
+    let flows : Array[@CfgDoctor.FlowSpec] = []
+    for spec in opts.flows {
+      match @CfgDoctor.parse_flow_spec(spec) {
+        Some(flow) => flows.push(flow)
+        None => () // parse_args already rejected invalid specs
+      }
+    }
+    let diff = @CfgDoctor.diff_configs(old_cfg, new_cfg, flows)
+    if opts.json {
+      println(@CfgDoctor.render_diff_json(diff, opts.paths[0], opts.paths[1]))
+    } else {
+      println(@CfgDoctor.render_diff_text(diff, opts.paths[0], opts.paths[1]))
+    }
+    // 1 = regression (new error issue or lost flow), 0 = safe change.
+    @env.exit(@CfgDoctor.diff_exit_code(diff))
+  }
   // Expand directories into their config files (sorted for stable
   // output); plain files pass through in argument order.
   let files : Array[String] = []

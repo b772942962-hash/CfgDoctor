@@ -16,6 +16,7 @@ pub struct CliOptions {
   proto : String // reach: ip | tcp | udp | icmp
   dport : Int // reach: destination port, -1 = unspecified
   agent : Bool // structured diagnosis for LLM/agent repair loops
+  flows : Array[String] // diff: explicit probe flows, src>dst[/proto[/dport]]
 }
 
 ///|
@@ -25,6 +26,7 @@ pub fn usage_text() -> String {
   "Usage:\n" +
   "  cfgdoctor [options] [config-file-or-dir ...]\n" +
   "  cfgdoctor reach <config-file> --from <ip> --to <ip> [options]\n" +
+  "  cfgdoctor diff <old-file> <new-file> [options]\n" +
   "\n" +
   "Arguments:\n" +
   "  config-file-or-dir   IOS-style config file(s) to diagnose;\n" +
@@ -48,7 +50,17 @@ pub fn usage_text() -> String {
   "                      Verdict: reachable / blocked-by-acl / no-route\n" +
   "                      (exit 0 when reachable, 1 otherwise)\n" +
   "  --proto <p>         flow protocol: ip (default), tcp, udp, icmp\n" +
-  "  --dport <n>         flow destination port (tcp/udp)\n"
+  "  --dport <n>         flow destination port (tcp/udp)\n" +
+  "\n" +
+  "Semantic diff:\n" +
+  "  diff <old> <new>    compare two configs by effect, not lines:\n" +
+  "                      structural changes, routing-table delta,\n" +
+  "                      issues introduced/resolved, and probe flows\n" +
+  "                      gained/lost/rerouted (auto-derived unless\n" +
+  "                      --flow is given). Exit 1 on regression:\n" +
+  "                      a new error issue or a lost flow.\n" +
+  "  --flow <spec>       probe flow src>dst[/proto[/dport]],\n" +
+  "                      repeatable, e.g. --flow 192.168.1.50>8.8.8.8/tcp/443\n"
 }
 
 ///|
@@ -65,11 +77,12 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   let mut proto = "ip"
   let mut dport = -1
   let mut agent = false
+  let flows : Array[String] = []
   let mut i = 0
   while i < args.length() {
     let arg = args[i]
-    if i == 0 && arg == "reach" {
-      command = "reach"
+    if i == 0 && (arg == "reach" || arg == "diff") {
+      command = arg
     } else if arg == "--json" {
       json = true
     } else if arg == "--agent" {
@@ -80,6 +93,13 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
       clean = true
     } else if arg == "-h" || arg == "--help" {
       help = true
+    } else if arg == "--flow" {
+      if i + 1 >= args.length() {
+        error = "--flow needs a value"
+      } else {
+        flows.push(args[i + 1])
+        i = i + 1
+      }
     } else if arg == "--from" || arg == "--to" || arg == "--proto" ||
       arg == "--dport" {
       if i + 1 >= args.length() {
@@ -119,6 +139,24 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   if agent && fix {
     error = "--agent and --fix cannot be combined"
   }
+  if command == "diff" {
+    if paths.length() != 2 {
+      error = "diff needs exactly two config files: <old> <new>"
+    } else if fix || clean || agent {
+      error = "diff cannot be combined with --fix/--clean/--agent"
+    } else if from_ip != "" || to_ip != "" {
+      error = "diff probes use --flow, not --from/--to"
+    } else {
+      for spec in flows {
+        match parse_flow_spec(spec) {
+          None => error = "invalid --flow spec: " + spec
+          Some(_) => ()
+        }
+      }
+    }
+  } else if flows.length() > 0 {
+    error = "--flow only works with the diff command"
+  }
   if command == "reach" {
     if paths.length() != 1 {
       error = "reach needs exactly one config file"
@@ -148,6 +186,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     proto,
     dport,
     agent,
+    flows,
   }
 }
 

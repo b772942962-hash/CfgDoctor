@@ -59,3 +59,32 @@ test "parse_args: reach validation" {
     ]).error != "",
   )
 }
+
+test "parse_args: diff command with repeatable --flow probes" {
+  let opts = @CfgDoctor.parse_args([
+    "diff", "old.cfg", "new.cfg",
+    "--flow", "192.168.1.50>198.51.100.10/tcp/443",
+    "--flow", "192.168.1.50>10.20.0.10",
+    "--json",
+  ])
+  assert_eq(opts.error, "")
+  assert_eq(opts.command, "diff")
+  assert_eq(opts.paths.length(), 2)
+  assert_eq(opts.flows.length(), 2)
+  assert_true(opts.json)
+}
+
+test "parse_args: diff validation" {
+  assert_true(@CfgDoctor.parse_args(["diff", "only.cfg"]).error != "")
+  assert_true(
+    @CfgDoctor.parse_args(["diff", "a.cfg", "b.cfg", "--flow", "bogus"])
+    .error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["a.cfg", "--flow", "192.168.1.1>8.8.8.8"])
+    .error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["diff", "a.cfg", "b.cfg", "--fix"]).error != "",
+  )
+}
