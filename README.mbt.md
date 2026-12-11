@@ -25,6 +25,7 @@ moon run cmd/main --target native -- --fix examples/broken.cfg
 moon run cmd/main --target native -- examples/          # batch-check a directory
 moon run cmd/main --target native -- reach examples/reachability.cfg --from 192.168.1.50 --to 198.51.100.10 --proto tcp --dport 443
 moon run cmd/main --target native -- --agent examples/broken.cfg
+moon run cmd/main --target native -- diff examples/diff-before.cfg examples/diff-after.cfg
 moon run cmd/main --target native -- a.cfg b.cfg        # batch-check files
 moon run cmd/main --target native -- --help
 moon run cmd/main                                    # built-in broken sample
@@ -44,7 +45,8 @@ CfgDoctor found 7 issue(s):
 
 Example inputs live in `examples/` (`broken.cfg`, `clean.cfg`,
 `routing.cfg` with OSPF/BGP problems, and `reachability.cfg` for the
-forwarding simulation below). Passing several files or a
+forwarding simulation below, and `diff-before.cfg`/`diff-after.cfg`
+for semantic diff). Passing several files or a
 directory batch-checks them all and prints a per-file report plus a
 summary; `--json` then emits `[{"file": ..., "issues": [...]}, ...]`.
 
@@ -80,6 +82,44 @@ or `no-route`, each step cites the config line behind the decision,
 and `--json` emits the same trace for tooling. Exit code is 0 when
 reachable, 1 otherwise. `examples/reachability.cfg` demonstrates all
 three verdicts.
+
+## Semantic diff (`diff`)
+
+A text diff shows which lines moved; `diff` shows what the change
+*does*. It compares two configs at four levels — structural changes
+(interfaces, routes, ACL entries including pure reorders, which flip
+first-match outcomes without adding or removing a line), the routing
+table actually installed/withdrawn, rule issues introduced vs
+resolved (matched by rule + message, so line movement alone is not
+a change), and probe flows simulated through both configs:
+
+```bash
+cfgdoctor diff examples/diff-before.cfg examples/diff-after.cfg
+cfgdoctor diff old.cfg new.cfg --flow 192.168.1.50>198.51.100.10/tcp/443
+cfgdoctor diff old.cfg new.cfg --json   # cfgdoctor.diff/v1
+```
+
+```
+Flow impact (2 changed of 2 probes):
+  [path-changed] 192.168.1.50 -> 198.51.100.10 proto ip: reachable -> reachable (via GigabitEthernet0/1/203.0.113.1 -> GigabitEthernet0/2/198.51.100.1)
+  [lost] 192.168.1.50 -> 198.51.100.10 proto tcp dport 443: reachable -> blocked-by-acl (via GigabitEthernet0/1/203.0.113.1 -> GigabitEthernet0/2/198.51.100.1)
+
+Verdict: REGRESSION (1 introduced error(s)/lost flow(s))
+```
+
+Without `--flow`, probes are auto-derived: a representative host in
+every host subnet (prefix ≤ /24, so WAN /30 links do not generate
+"from the ISP gateway" noise) talking to a representative host in
+every routed prefix — the default route is represented by
+198.51.100.10, so losing the internet shows up as a lost flow — each
+as generic IP and as tcp/443 so port ACLs are exercised. Explicit
+`--flow src>dst[/proto[/dport]]` probes are repeatable and uncapped.
+
+Exit code is 1 only on *regression* — a newly introduced
+error-severity issue or a previously reachable flow now lost — and
+0 for benign or improving changes, so `diff` works as a CI gate on
+config changes and as the before/after check in an agent repair
+loop (`summary.regressions == 0` in the JSON).
 
 ## LLM/agent repair loop (`--agent`)
 
@@ -132,7 +172,7 @@ fixing an already-fixed config returns it unchanged.
 | Code | Meaning |
 |---|---|
 | 0 | No error-severity issues (warnings alone do not fail) |
-| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable` |
+| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `diff` found a regression (new error or lost flow) |
 | 2 | Usage error or unreadable input file |
 
 ## CI integration
@@ -201,6 +241,7 @@ let agent  = @CfgDoctor.render_agent_json(issues, "router.cfg")
 let table  = @CfgDoctor.build_routing_table(cfg)
 let route  = @CfgDoctor.lookup_route(table, @CfgDoctor.parse_ipv4("8.8.8.8"))
 let flow   = @CfgDoctor.simulate_reach(cfg, "192.168.1.50", "198.51.100.10", "tcp", 443)
+let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
 ```
 
 `diagnose_text` and `diagnose_json` combine parse + check + render.
@@ -215,19 +256,20 @@ let flow   = @CfgDoctor.simulate_reach(cfg, "192.168.1.50", "198.51.100.10", "tc
 - `routing.mbt` — routing-table construction + longest-prefix match
 - `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
   egress ACL, explainable trace (text/JSON)
+- `diff.mbt` — semantic diff: structure, RIB delta, issue delta,
+  probe-flow impact (gained/lost/path-changed), regression gate
 - `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
 - `report.mbt` — text/JSON reporters and exit-code mapping
 - `fix.mbt` — `--fix` automatic repair rewriting
 - `cli.mbt` — command-line argument parsing (unit-tested)
 - `cmd/main/` — CLI entry point
-- `examples/` — broken / clean / routing / reachability samples
+- `examples/` — broken / clean / routing / reachability / diff samples
 
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-config diff mode (semantic change review on top of the forwarding
-simulation), per-rule switches, deeper OSPF/BGP checks, multi-device
-path simulation.
+per-rule switches, deeper OSPF/BGP checks, multi-device path
+simulation, robustness/fuzz testing on malformed input.
 
 ## License
 
