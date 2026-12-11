@@ -96,28 +96,90 @@ fn check_interfaces(cfg : Config, issues : Array[Issue]) -> Unit {
 ///|
 fn check_routes(cfg : Config, issues : Array[Issue]) -> Unit {
   for route in cfg.routes {
-    let nexthop = parse_ipv4(route.nexthop)
-    let mut reachable = false
-    for iface in cfg.interfaces {
-      if iface.ip != "" && !iface.shutdown {
-        if
-          in_subnet(nexthop, parse_ipv4(iface.ip), parse_ipv4(iface.mask)) {
-          reachable = true
-        }
-      }
-    }
-    // Rule: next hop is not on any directly connected subnet, so the
-    // route can never be installed.
-    if !reachable {
+    // A next hop does not have to sit on a connected subnet:
+    // recursive static routes resolve it through other static
+    // routes (including a default route) until it lands on one.
+    // Only report when that chain dead-ends or loops.
+    let status = resolve_nexthop(cfg, route)
+    if status == "loop" {
+      issues.push({
+        rule: "route-nexthop-loop",
+        severity: "error",
+        line: route.line,
+        message: "route to \{route.network}/\{route.mask} via \{route.nexthop}: recursive next-hop resolution loops and never reaches a connected subnet",
+        fix: "break the recursion: point one route in the chain at a next hop on a connected subnet",
+      })
+    } else if status != "ok" {
       issues.push({
         rule: "route-nexthop-unreachable",
         severity: "error",
         line: route.line,
-        message: "route to \{route.network}/\{route.mask} via \{route.nexthop}: next hop is not on any connected subnet",
-        fix: "ip route \{route.network} \{route.mask} <nexthop-on-a-connected-subnet>",
+        message: "route to \{route.network}/\{route.mask} via \{route.nexthop}: next hop is on no connected subnet and no other static route resolves it",
+        fix: "ip route \{route.network} \{route.mask} <nexthop-on-a-connected-subnet-or-resolvable-via-another-route>",
       })
     }
   }
+}
+
+///|
+/// Resolve a static-route next hop the way the RIB would:
+/// "ok" when the chain of static routes (longest-prefix match at
+/// each step, default route included) ends on a connected subnet
+/// of an up interface, "loop" when resolution revisits a next
+/// hop, "unreachable" when no connected subnet and no covering
+/// static route exists. Shutdown interfaces install no connected
+/// route, so their subnets do not terminate the chain. Dynamic
+/// protocols (OSPF/BGP) are not modeled here: a next hop that
+/// only a dynamic route would resolve is reported unreachable,
+/// which the README documents as a single-device assumption.
+fn resolve_nexthop(cfg : Config, origin : RouteCfg) -> String {
+  let nexthop = parse_ipv4(origin.nexthop)
+  if nexthop < 0L {
+    return "unreachable"
+  }
+  let visited : Array[Int64] = []
+  let mut current = nexthop
+  // Each step consumes one distinct next hop, so routes+1 steps
+  // always suffice to reach a verdict.
+  for step = 0; step <= cfg.routes.length(); step = step + 1 {
+    for iface in cfg.interfaces {
+      if iface.ip != "" && !iface.shutdown {
+        let mask = parse_ipv4(iface.mask)
+        if is_valid_mask(mask) &&
+          in_subnet(current, parse_ipv4(iface.ip), mask) {
+          return "ok"
+        }
+      }
+    }
+    if visited.contains(current) {
+      return "loop"
+    }
+    visited.push(current)
+    // Longest-prefix match among static routes covering current.
+    let mut best_len = -1
+    let mut best_nexthop = -1L
+    for route in cfg.routes {
+      // The route under test is not installed yet, so it cannot
+      // resolve its own next hop at the first step; a covering
+      // default route still can. Later steps may revisit it,
+      // which is exactly the mutual-recursion loop case.
+      if step == 0 && route.line == origin.line {
+        continue
+      }
+      let mask = parse_ipv4(route.mask)
+      if is_valid_mask(mask) &&
+        in_subnet(current, parse_ipv4(route.network), mask) &&
+        prefix_len(mask) > best_len {
+        best_len = prefix_len(mask)
+        best_nexthop = parse_ipv4(route.nexthop)
+      }
+    }
+    if best_len < 0 || best_nexthop < 0L {
+      return "unreachable"
+    }
+    current = best_nexthop
+  }
+  "loop"
 }
 
 ///|

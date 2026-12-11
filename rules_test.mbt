@@ -40,6 +40,49 @@ test "unreachable route nexthop is flagged, reachable is not" {
   assert_false(good.contains("route-nexthop-unreachable"))
 }
 
+test "recursive static routes resolve through other routes" {
+  let base =
+    "hostname R1\ninterface Gi0/0\n description x\n" +
+    " ip address 192.168.1.1 255.255.255.0\n no shutdown\n"
+  // Two levels of recursion ending on a connected subnet: legal.
+  let two_level = rules_of(
+    base +
+    "ip route 10.0.0.0 255.0.0.0 172.16.1.1\n" +
+    "ip route 172.16.0.0 255.255.0.0 192.168.1.254\n",
+  )
+  assert_false(two_level.contains("route-nexthop-unreachable"))
+  assert_false(two_level.contains("route-nexthop-loop"))
+  // Next hop resolved by the default route: legal.
+  let via_default = rules_of(
+    base +
+    "ip route 10.0.0.0 255.0.0.0 172.16.1.1\n" +
+    "ip route 0.0.0.0 0.0.0.0 192.168.1.254\n",
+  )
+  assert_false(via_default.contains("route-nexthop-unreachable"))
+  assert_false(via_default.contains("route-nexthop-loop"))
+  // Mutual recursion never reaches a connected subnet: loop.
+  let looping = rules_of(
+    base +
+    "ip route 10.0.0.0 255.0.0.0 172.16.1.1\n" +
+    "ip route 172.16.0.0 255.255.0.0 10.1.1.1\n",
+  )
+  assert_true(looping.contains("route-nexthop-loop"))
+  // Chain dead-ends with no covering route: unreachable.
+  let dead = rules_of(
+    base +
+    "ip route 10.0.0.0 255.0.0.0 172.16.1.1\n" +
+    "ip route 172.16.0.0 255.255.0.0 203.0.113.1\n",
+  )
+  assert_true(dead.contains("route-nexthop-unreachable"))
+  // A shutdown interface's subnet does not terminate the chain.
+  let down = rules_of(
+    "hostname R1\ninterface Gi0/0\n description x\n" +
+    " ip address 192.168.1.1 255.255.255.0\n shutdown\n" +
+    "ip route 0.0.0.0 0.0.0.0 192.168.1.254\n",
+  )
+  assert_true(down.contains("route-nexthop-unreachable"))
+}
+
 test "acl shadowing, unbound acl, duplicate vlan, missing description" {
   let names = rules_of(
     "interface Gi0/0\n ip address 192.168.1.1 255.255.255.0\n" +
