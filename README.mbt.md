@@ -126,8 +126,21 @@ loop (`summary.regressions == 0` in the JSON).
 `--agent` emits a versioned structured diagnosis
 (`cfgdoctor.agent/v1`) designed to be consumed by an LLM or agent:
 summary counts, per-issue rule/severity/line/fix, whether `--fix`
-can repair it safely (`auto_fixable`) or a decision is needed, and
-the exact commands to auto-repair and to re-verify:
+can repair it safely (`auto_fixable`) or a decision is needed, an
+**open-obligations list**, and the exact commands to auto-repair
+and to re-verify. Each issue also becomes one obligation
+(`obl-1`, `obl-2`, …) stating what must be cleared before the
+repair may be called done: error-severity obligations are
+`blocking`, warnings are advisory; `discharge_via` is
+`auto_repair` when `--fix` can close it or `decision` when a
+model/human must decide, and `requires` names the information
+outside this single config that the decision needs (for example
+`invalid-mask` requires the addressing plan, an unreachable next
+hop requires topology/dynamic-routing state) instead of letting
+the agent guess it. An obligation closes only when a fresh
+`--agent` run no longer reports its issue — the agent cannot
+close it by assertion; `summary.obligations_open` /
+`summary.obligations_blocking` track the count:
 
 ```bash
 cfgdoctor --agent router.cfg        # 1. diagnose (JSON)

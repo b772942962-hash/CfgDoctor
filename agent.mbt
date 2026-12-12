@@ -23,6 +23,81 @@ pub fn is_auto_fixable(rule : String) -> Bool {
 }
 
 ///|
+/// One open obligation: a condition that must be cleared before an
+/// agent may claim the repair is done. Issues say what is wrong;
+/// obligations say what closing the loop requires — how the item can
+/// be discharged (`auto_repair` via `--fix`, or a `decision` the
+/// model/human must make) and what information outside this single
+/// config the decision needs, if any. An obligation closes only when
+/// a fresh `--agent` run no longer reports the issue; the agent
+/// cannot close it by assertion.
+pub struct Obligation {
+  id : String
+  rule : String
+  severity : String
+  line : Int
+  blocking : Bool
+  requirement : String
+  discharge_via : String // "auto_repair" or "decision"
+  requires : String
+}
+
+///|
+/// External information a decision needs, per rule. Rules not listed
+/// can be decided from the config text alone. This mirrors the
+/// README Assumptions section: where the config does not contain
+/// the deciding information, the obligation names it instead of
+/// letting the agent guess.
+pub fn obligation_requires(rule : String) -> String {
+  if rule == "invalid-mask" || rule == "ip-is-network-address" {
+    "the addressing plan for this subnet"
+  } else if rule == "route-nexthop-unreachable" ||
+    rule == "route-nexthop-loop" {
+    "topology / dynamic-routing state beyond this single config"
+  } else if rule == "bgp-neighbor-no-remote-as" ||
+    rule == "bgp-invalid-local-as" || rule == "bgp-neighbor-is-local" {
+    "the intended AS numbering / peering plan"
+  } else if rule == "ospf-missing-router-id" ||
+    rule == "ospf-duplicate-router-id" ||
+    rule == "ospf-invalid-router-id" {
+    "a unique router-id allocation for this device"
+  } else if rule == "acl-undefined-reference" || rule == "acl-unbound" {
+    "the intended ACL policy (define it, bind it, or remove the reference)"
+  } else {
+    "a config edit; no external information"
+  }
+}
+
+///|
+/// Derive the open-obligation list from the current issues, in
+/// issue order. Error-severity obligations block completion;
+/// warnings are advisory and do not.
+pub fn open_obligations(issues : Array[Issue]) -> Array[Obligation] {
+  let out : Array[Obligation] = []
+  let mut n = 0
+  for issue in issues {
+    n = n + 1
+    let auto = is_auto_fixable(issue.rule)
+    out.push({
+      id: "obl-" + n.to_string(),
+      rule: issue.rule,
+      severity: issue.severity,
+      line: issue.line,
+      blocking: issue.severity == "error",
+      requirement: "clear " + issue.rule + " at line " +
+        issue.line.to_string() + ": " + issue.fix,
+      discharge_via: if auto { "auto_repair" } else { "decision" },
+      requires: if auto {
+        "none: --fix can discharge this obligation"
+      } else {
+        obligation_requires(issue.rule)
+      },
+    })
+  }
+  out
+}
+
+///|
 /// Render the agent diagnosis document for one config file.
 /// `file` is the path as given on the command line ("" for the
 /// built-in sample); the verify command is built from it.
@@ -50,6 +125,13 @@ pub fn render_agent_json(issues : Array[Issue], file : String) -> String {
   } else {
     "cfgdoctor --fix " + file
   }
+  let obligations = open_obligations(issues)
+  let mut blocking = 0
+  for obligation in obligations {
+    if obligation.blocking {
+      blocking = blocking + 1
+    }
+  }
   let mut out = "{\n"
   out = out + "  \"schema\": \"cfgdoctor.agent/v1\",\n"
   out = out + "  \"tool\": \"CfgDoctor\",\n"
@@ -60,7 +142,9 @@ pub fn render_agent_json(issues : Array[Issue], file : String) -> String {
     ", \"warnings\": " + warnings.to_string() +
     ", \"auto_fixable\": " + auto_fixable.to_string() +
     ", \"needs_decision\": " +
-    (issues.length() - auto_fixable).to_string() + "},\n"
+    (issues.length() - auto_fixable).to_string() +
+    ", \"obligations_open\": " + obligations.length().to_string() +
+    ", \"obligations_blocking\": " + blocking.to_string() + "},\n"
   out = out + "  \"issues\": ["
   let mut first = true
   for issue in issues {
@@ -81,11 +165,34 @@ pub fn render_agent_json(issues : Array[Issue], file : String) -> String {
     out = out + "\n  "
   }
   out = out + "],\n"
+  out = out + "  \"obligations\": ["
+  let mut first_obl = true
+  for obligation in obligations {
+    if !first_obl {
+      out = out + ","
+    }
+    first_obl = false
+    out = out +
+      "\n    {\"id\": \"" + json_escape(obligation.id) +
+      "\", \"rule\": \"" + json_escape(obligation.rule) +
+      "\", \"severity\": \"" + json_escape(obligation.severity) +
+      "\", \"line\": " + obligation.line.to_string() +
+      ", \"status\": \"open\", \"blocking\": " +
+      (if obligation.blocking { "true" } else { "false" }) +
+      ", \"requirement\": \"" + json_escape(obligation.requirement) +
+      "\", \"discharge_via\": \"" + json_escape(obligation.discharge_via) +
+      "\", \"requires\": \"" + json_escape(obligation.requires) + "\"}"
+  }
+  if obligations.length() > 0 {
+    out = out + "\n  "
+  }
+  out = out + "],\n"
   out = out +
     "  \"next_actions\": {\n" +
     "    \"auto_repair_command\": \"" + json_escape(fix_command) + "\",\n" +
     "    \"verify_command\": \"" + json_escape(verify) + "\",\n" +
-    "    \"done_when\": \"summary.errors == 0\"\n" +
+    "    \"done_when\": \"summary.errors == 0 (equivalently summary.obligations_blocking == 0)\",\n" +
+    "    \"closure_rule\": \"an obligation closes only when a fresh --agent run no longer reports its issue; advisory (warning) obligations do not block completion\"\n" +
     "  }\n"
   out + "}\n"
 }
