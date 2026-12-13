@@ -23,8 +23,17 @@
 
 ///|
 pub fn fix_config(text : String) -> String {
+  fix_config_with(text, empty_rule_config())
+}
+
+///|
+/// As fix_config, under a per-rule configuration: a disabled rule
+/// is neither repaired nor listed as unresolved (the operator has
+/// explicitly accepted it), and --only limits repairs to the
+/// named rules.
+pub fn fix_config_with(text : String, rule_cfg : RuleConfig) -> String {
   let cfg = parse_config(text)
-  let issues = check_config(cfg)
+  let issues = apply_rule_config(check_config(cfg), rule_cfg)
   let lines : Array[String] = []
   for raw in text.split("\n") {
     lines.push(raw.to_owned())

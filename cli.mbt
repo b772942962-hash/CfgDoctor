@@ -17,6 +17,9 @@ pub struct CliOptions {
   dport : Int // reach: destination port, -1 = unspecified
   agent : Bool // structured diagnosis for LLM/agent repair loops
   flows : Array[String] // diff: explicit probe flows, src>dst[/proto[/dport]]
+  disable_specs : Array[String] // raw --disable values (ruleconfig.mbt)
+  only_specs : Array[String] // raw --only values
+  severity_specs : Array[String] // raw --severity rule=level values
 }
 
 ///|
@@ -40,6 +43,12 @@ pub fn usage_text() -> String {
   "  --fix         print the config with automatic repairs applied\n" +
   "                (single file only)\n" +
   "  --clean       diagnose the built-in clean sample\n" +
+  "  --disable <rules>   disable rules (comma list, repeatable)\n" +
+  "  --only <rules>      run only these rules (comma list,\n" +
+  "                      repeatable)\n" +
+  "  --severity <rule>=<error|warning|off>\n" +
+  "                      override a rule's severity (repeatable);\n" +
+  "                      unknown rule names are a usage error\n" +
   "  -h, --help    show this help\n" +
   "\n" +
   "Reachability simulation:\n" +
@@ -78,6 +87,9 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   let mut dport = -1
   let mut agent = false
   let flows : Array[String] = []
+  let disable_specs : Array[String] = []
+  let only_specs : Array[String] = []
+  let severity_specs : Array[String] = []
   let mut i = 0
   while i < args.length() {
     let arg = args[i]
@@ -93,6 +105,27 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
       clean = true
     } else if arg == "-h" || arg == "--help" {
       help = true
+    } else if arg == "--disable" || arg == "--only" ||
+      arg == "--severity" {
+      if i + 1 >= args.length() {
+        error = arg + " needs a value"
+      } else {
+        let value = args[i + 1]
+        i = i + 1
+        if arg == "--disable" {
+          disable_specs.push(value)
+        } else if arg == "--only" {
+          only_specs.push(value)
+        } else {
+          severity_specs.push(value)
+        }
+      }
+    } else if arg.has_prefix("--disable=") {
+      disable_specs.push(arg[10:].to_owned())
+    } else if arg.has_prefix("--only=") {
+      only_specs.push(arg[7:].to_owned())
+    } else if arg.has_prefix("--severity=") {
+      severity_specs.push(arg[11:].to_owned())
     } else if arg == "--flow" {
       if i + 1 >= args.length() {
         error = "--flow needs a value"
@@ -173,6 +206,24 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   } else if from_ip != "" || to_ip != "" {
     error = "--from/--to only work with the reach command"
   }
+  // Rule configuration is validated here so a typo'd rule name
+  // fails as a usage error instead of silently weakening a gate.
+  // reach simulates forwarding, not rules, so rule options there
+  // would be a silent no-op: reject them.
+  if error == "" {
+    let (_, rule_error) = parse_rule_config(
+      disable_specs,
+      only_specs,
+      severity_specs,
+    )
+    if rule_error != "" {
+      error = rule_error
+    } else if command == "reach" &&
+      (disable_specs.length() > 0 || only_specs.length() > 0 ||
+        severity_specs.length() > 0) {
+      error = "--disable/--only/--severity do not apply to reach"
+    }
+  }
   {
     paths,
     json,
@@ -187,6 +238,9 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     dport,
     agent,
     flows,
+    disable_specs,
+    only_specs,
+    severity_specs,
   }
 }
 

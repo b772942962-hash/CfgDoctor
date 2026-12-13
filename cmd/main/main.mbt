@@ -55,6 +55,12 @@ fn main {
     println(@CfgDoctor.usage_text())
     @env.exit(2)
   }
+  // Validated by parse_args; cannot fail here.
+  let (rule_cfg, _) = @CfgDoctor.parse_rule_config(
+    opts.disable_specs,
+    opts.only_specs,
+    opts.severity_specs,
+  )
   if opts.command == "reach" {
     let text = read_or_exit(opts.paths[0])
     let result = @CfgDoctor.simulate_reach(
@@ -82,7 +88,7 @@ fn main {
         None => () // parse_args already rejected invalid specs
       }
     }
-    let diff = @CfgDoctor.diff_configs(old_cfg, new_cfg, flows)
+    let diff = @CfgDoctor.diff_configs_with(old_cfg, new_cfg, flows, rule_cfg)
     if opts.json {
       println(@CfgDoctor.render_diff_json(diff, opts.paths[0], opts.paths[1]))
     } else {
@@ -129,17 +135,23 @@ fn main {
     } else if files.length() == 1 {
       text = read_or_exit(files[0])
     }
-    let fixed = @CfgDoctor.fix_config(text)
+    let fixed = @CfgDoctor.fix_config_with(text, rule_cfg)
     println(fixed)
     // Exit code reflects what remains after automatic repair.
-    let remaining = @CfgDoctor.check_config(@CfgDoctor.parse_config(fixed))
+    let remaining = @CfgDoctor.apply_rule_config(
+      @CfgDoctor.check_config(@CfgDoctor.parse_config(fixed)),
+      rule_cfg,
+    )
     @env.exit(@CfgDoctor.exit_code_for(remaining))
   }
   if files.length() == 0 {
     let text = if opts.clean { clean_sample } else { broken_sample }
-    let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
+    let issues = @CfgDoctor.apply_rule_config(
+      @CfgDoctor.check_config(@CfgDoctor.parse_config(text)),
+      rule_cfg,
+    )
     if opts.agent {
-      println(@CfgDoctor.render_agent_json(issues, ""))
+      println(@CfgDoctor.render_agent_json_with_config(issues, "", rule_cfg))
     } else if opts.json {
       println(@CfgDoctor.render_json(issues))
     } else {
@@ -151,7 +163,10 @@ fn main {
   let mut worst = 0
   for file in files {
     let text = read_or_exit(file)
-    let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
+    let issues = @CfgDoctor.apply_rule_config(
+      @CfgDoctor.check_config(@CfgDoctor.parse_config(text)),
+      rule_cfg,
+    )
     if @CfgDoctor.exit_code_for(issues) > worst {
       worst = @CfgDoctor.exit_code_for(issues)
     }
@@ -159,7 +174,11 @@ fn main {
   }
   if opts.agent {
     println(
-      @CfgDoctor.render_agent_json(reports[0].issues, reports[0].file),
+      @CfgDoctor.render_agent_json_with_config(
+        reports[0].issues,
+        reports[0].file,
+        rule_cfg,
+      ),
     )
   } else if opts.json {
     if reports.length() == 1 {

@@ -114,10 +114,25 @@ pub fn diff_configs(
   new_cfg : Config,
   explicit_flows : Array[FlowSpec],
 ) -> ConfigDiff {
+  diff_configs_with(old_cfg, new_cfg, explicit_flows, empty_rule_config())
+}
+
+///|
+/// As diff_configs, under a per-rule configuration applied to both
+/// sides: a disabled rule can neither be introduced nor resolved,
+/// and a severity override decides whether an introduced issue
+/// counts as a regression. Flow impact is unaffected (forwarding
+/// does not depend on rule configuration).
+pub fn diff_configs_with(
+  old_cfg : Config,
+  new_cfg : Config,
+  explicit_flows : Array[FlowSpec],
+  rule_cfg : RuleConfig,
+) -> ConfigDiff {
   let changes = structural_changes(old_cfg, new_cfg)
   let rib_changes = rib_diff(old_cfg, new_cfg)
-  let old_issues = check_config(old_cfg)
-  let new_issues = check_config(new_cfg)
+  let old_issues = apply_rule_config(check_config(old_cfg), rule_cfg)
+  let new_issues = apply_rule_config(check_config(new_cfg), rule_cfg)
   let introduced : Array[Issue] = []
   for issue in new_issues {
     if !issue_in(issue, old_issues) {

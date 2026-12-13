@@ -25,6 +25,7 @@ moon run cmd/main --target native -- --fix examples/broken.cfg
 moon run cmd/main --target native -- examples/          # batch-check a directory
 moon run cmd/main --target native -- reach examples/reachability.cfg --from 192.168.1.50 --to 198.51.100.10 --proto tcp --dport 443
 moon run cmd/main --target native -- --agent examples/broken.cfg
+moon run cmd/main --target native -- --disable missing-description --severity missing-hostname=error examples/broken.cfg
 moon run cmd/main --target native -- diff examples/diff-before.cfg examples/diff-after.cfg
 moon run cmd/main --target native -- a.cfg b.cfg        # batch-check files
 moon run cmd/main --target native -- --help
@@ -182,6 +183,35 @@ are **not** changed; they are listed in a trailing
 `! CfgDoctor: unresolved` comment block. `--fix` is idempotent:
 fixing an already-fixed config returns it unchanged.
 
+## Rule configuration (`--disable` / `--only` / `--severity`)
+
+Teams gate CI on different subsets of the 25 rules, so the rule
+set is configurable — uniformly across diagnosis, batch mode,
+`--json`, `--agent`, `--fix` and `diff`:
+
+```bash
+cfgdoctor --disable missing-description,acl-unbound router.cfg
+cfgdoctor --only shutdown-with-ip,duplicate-ip router.cfg
+cfgdoctor --severity missing-hostname=error router.cfg   # promote
+cfgdoctor --severity acl-unbound=off router.cfg          # = --disable
+```
+
+All three flags are repeatable and accept `--flag=value`. The
+semantics are strict on purpose, so a typo cannot silently weaken
+a gate: an unknown rule name, a rule that is both `--only` and
+`--disable`, or two different severity overrides for one rule are
+usage errors (exit 2). Severity overrides are real, not cosmetic:
+they change the exit code, whether `diff` counts an introduced
+issue as a regression, and whether an `--agent` obligation is
+blocking. `--fix` respects the same configuration — a disabled
+rule is neither repaired nor listed as unresolved, because the
+operator has explicitly accepted it. The `--agent` document
+records the gate it ran under (`rule_config`) and its
+verify/fix commands reproduce the flags, so an agent cannot close
+obligations by re-running under a relaxed gate and claiming the
+default one passed. `reach` rejects rule flags: it simulates
+forwarding, not rules, and accepting them would be a silent no-op.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -292,11 +322,12 @@ instead of guessing.
 - **Warnings are audit heuristics, not errors.** Missing
   hostname/description, unbound ACL, iBGP without update-source and
   similar warnings flag configurations that work but are hard to
-  operate; they never affect the exit code on their own.
+  operate; they never affect the exit code on their own (unless
+  promoted with `--severity <rule>=error`).
 
 ## Library API
 
-```moonbit
+```moonbit nocheck
 let issues = @CfgDoctor.check_config(@CfgDoctor.parse_config(text))
 let report = @CfgDoctor.render_text(issues)   // human-readable
 let json   = @CfgDoctor.render_json(issues)   // for editors / CI / agents
@@ -307,6 +338,8 @@ let table  = @CfgDoctor.build_routing_table(cfg)
 let route  = @CfgDoctor.lookup_route(table, @CfgDoctor.parse_ipv4("8.8.8.8"))
 let flow   = @CfgDoctor.simulate_reach(cfg, "192.168.1.50", "198.51.100.10", "tcp", 443)
 let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
+let (gate, err) = @CfgDoctor.parse_rule_config(["acl-unbound"], [], ["missing-hostname=error"])
+let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad specs
 ```
 
 `diagnose_text` and `diagnose_json` combine parse + check + render.
@@ -324,6 +357,7 @@ let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
 - `diff.mbt` — semantic diff: structure, RIB delta, issue delta,
   probe-flow impact (gained/lost/path-changed), regression gate
 - `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
+- `ruleconfig.mbt` — per-rule enable/disable/severity configuration
 - `report.mbt` — text/JSON reporters and exit-code mapping
 - `fix.mbt` — `--fix` automatic repair rewriting
 - `cli.mbt` — command-line argument parsing (unit-tested)
@@ -333,8 +367,8 @@ let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-per-rule switches, deeper OSPF/BGP checks, multi-device path
-simulation, robustness/fuzz testing on malformed input.
+deeper OSPF/BGP checks, multi-device path simulation,
+robustness/fuzz testing on malformed input.
 
 ## License
 

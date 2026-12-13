@@ -102,6 +102,21 @@ pub fn open_obligations(issues : Array[Issue]) -> Array[Obligation] {
 /// `file` is the path as given on the command line ("" for the
 /// built-in sample); the verify command is built from it.
 pub fn render_agent_json(issues : Array[Issue], file : String) -> String {
+  render_agent_json_with_config(issues, file, empty_rule_config())
+}
+
+///|
+/// As render_agent_json, but under a per-rule configuration. The
+/// issues passed in must already have the configuration applied;
+/// the document records the gate it was produced under and the
+/// verify/fix commands reproduce it, so obligations cannot be
+/// closed by quietly re-running under a relaxed gate (or claimed
+/// closed under the default gate when they were not).
+pub fn render_agent_json_with_config(
+  issues : Array[Issue],
+  file : String,
+  rule_cfg : RuleConfig,
+) -> String {
   let mut errors = 0
   let mut warnings = 0
   let mut auto_fixable = 0
@@ -115,15 +130,16 @@ pub fn render_agent_json(issues : Array[Issue], file : String) -> String {
       auto_fixable = auto_fixable + 1
     }
   }
+  let flags = rule_config_flags(rule_cfg)
   let verify = if file == "" {
-    "cfgdoctor --agent"
+    "cfgdoctor --agent" + flags
   } else {
-    "cfgdoctor --agent " + file
+    "cfgdoctor --agent" + flags + " " + file
   }
   let fix_command = if file == "" {
-    "cfgdoctor --fix"
+    "cfgdoctor --fix" + flags
   } else {
-    "cfgdoctor --fix " + file
+    "cfgdoctor --fix" + flags + " " + file
   }
   let obligations = open_obligations(issues)
   let mut blocking = 0
@@ -136,6 +152,12 @@ pub fn render_agent_json(issues : Array[Issue], file : String) -> String {
   out = out + "  \"schema\": \"cfgdoctor.agent/v1\",\n"
   out = out + "  \"tool\": \"CfgDoctor\",\n"
   out = out + "  \"file\": \"" + json_escape(file) + "\",\n"
+  out = out +
+    "  \"rule_config\": {\"flags\": \"" + json_escape(flags.trim().to_owned()) +
+    "\", \"disabled\": " + json_string_array(rule_cfg.disabled) +
+    ", \"only\": " + json_string_array(rule_cfg.only) +
+    ", \"severity_overrides\": {" +
+    severity_overrides_json(rule_cfg) + "}},\n"
   out = out +
     "  \"summary\": {\"issues\": " + issues.length().to_string() +
     ", \"errors\": " + errors.to_string() +
@@ -195,4 +217,32 @@ pub fn render_agent_json(issues : Array[Issue], file : String) -> String {
     "    \"closure_rule\": \"an obligation closes only when a fresh --agent run no longer reports its issue; advisory (warning) obligations do not block completion\"\n" +
     "  }\n"
   out + "}\n"
+}
+
+///|
+fn json_string_array(names : Array[String]) -> String {
+  let mut out = "["
+  let mut first = true
+  for name in names {
+    if !first {
+      out = out + ", "
+    }
+    first = false
+    out = out + "\"" + json_escape(name) + "\""
+  }
+  out + "]"
+}
+
+///|
+fn severity_overrides_json(cfg : RuleConfig) -> String {
+  let mut out = ""
+  for i = 0; i < cfg.override_rules.length(); i = i + 1 {
+    if out != "" {
+      out = out + ", "
+    }
+    out = out +
+      "\"" + json_escape(cfg.override_rules[i]) + "\": \"" +
+      json_escape(cfg.override_severities[i]) + "\""
+  }
+  out
 }
