@@ -1,19 +1,25 @@
 ///|
 /// Human-readable report: one block per issue, sorted as found,
 /// with the line number first so it lines up with an editor gutter.
+/// Renderers build with StringBuilder, not `out = out + ...` in a
+/// loop: repeated concatenation copies the whole prefix each time,
+/// so a config with thousands of issues rendered in quadratic
+/// time/memory and could be OOM-killed.
 
 ///|
 pub fn render_text(issues : Array[Issue]) -> String {
   if issues.length() == 0 {
     return "CfgDoctor: no issues found.\n"
   }
-  let mut out = "CfgDoctor found \{issues.length()} issue(s):\n"
+  let out = StringBuilder()
+  out.write_string("CfgDoctor found \{issues.length()} issue(s):\n")
   for issue in issues {
-    out = out +
+    out.write_string(
       "\n[line \{issue.line}] \{issue.severity} (\{issue.rule}): \{issue.message}\n" +
-      "  fix: \{indent_fix(issue.fix)}\n"
+      "  fix: \{indent_fix(issue.fix)}\n",
+    )
   }
-  out
+  out.to_string()
 }
 
 ///|
@@ -41,24 +47,27 @@ pub fn diagnose_text(text : String) -> String {
 /// Machine-readable report for editors, CI and LLM/agent tooling:
 /// a JSON array of {rule, severity, line, message, fix} objects.
 pub fn render_json(issues : Array[Issue]) -> String {
-  let mut out = "["
+  let out = StringBuilder()
+  out.write_string("[")
   let mut first = true
   for issue in issues {
     if !first {
-      out = out + ","
+      out.write_string(",")
     }
     first = false
-    out = out +
+    out.write_string(
       "\n  {\"rule\": \"" + json_escape(issue.rule) +
       "\", \"severity\": \"" + json_escape(issue.severity) +
       "\", \"line\": " + issue.line.to_string() +
       ", \"message\": \"" + json_escape(issue.message) +
-      "\", \"fix\": \"" + json_escape(issue.fix) + "\"}"
+      "\", \"fix\": \"" + json_escape(issue.fix) + "\"}",
+    )
   }
   if issues.length() > 0 {
-    out = out + "\n"
+    out.write_string("\n")
   }
-  out + "]\n"
+  out.write_string("]\n")
+  out.to_string()
 }
 
 ///|
@@ -91,7 +100,7 @@ pub(all) struct FileIssues {
 ///|
 /// Batch text report: one section per file plus a summary line.
 pub fn render_text_multi(files : Array[FileIssues]) -> String {
-  let mut out = ""
+  let out = StringBuilder()
   let mut total = 0
   let mut errors = 0
   for f in files {
@@ -101,28 +110,35 @@ pub fn render_text_multi(files : Array[FileIssues]) -> String {
         errors = errors + 1
       }
     }
-    out = out + "== " + f.file + " ==\n" + render_text(f.issues) + "\n"
+    out.write_string(
+      "== " + f.file + " ==\n" + render_text(f.issues) + "\n",
+    )
   }
-  out +
-  "CfgDoctor summary: \{files.length()} file(s), \{total} issue(s), \{errors} error(s).\n"
+  out.write_string(
+    "CfgDoctor summary: \{files.length()} file(s), \{total} issue(s), \{errors} error(s).\n",
+  )
+  out.to_string()
 }
 
 ///|
 /// Batch JSON report: [{"file": ..., "issues": [...]}, ...]
 pub fn render_json_multi(files : Array[FileIssues]) -> String {
-  let mut out = "["
+  let out = StringBuilder()
+  out.write_string("[")
   let mut first_file = true
   for f in files {
     if !first_file {
-      out = out + ","
+      out.write_string(",")
     }
     first_file = false
-    out = out +
+    out.write_string(
       "\n  {\"file\": \"" + json_escape(f.file) + "\", \"issues\": " +
-      render_json(f.issues).trim().to_owned() + "}"
+      render_json(f.issues).trim().to_owned() + "}",
+    )
   }
   if files.length() > 0 {
-    out = out + "\n"
+    out.write_string("\n")
   }
-  out + "]\n"
+  out.write_string("]\n")
+  out.to_string()
 }

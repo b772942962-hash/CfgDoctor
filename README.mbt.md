@@ -364,11 +364,23 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
 - `cmd/main/` — CLI entry point
 - `examples/` — broken / clean / routing / reachability / diff samples
 
+## Robustness
+
+Generated or corrupted configs must not hang the checker:
+duplicate reporting is one issue per extra occurrence (not one
+per pair — 1000 copies of `vlan 10` once produced ~500k issues
+and the report was OOM-killed; it now reports 999 issues and a
+20,000-line duplicate file diagnoses in ~0.1s), renderers and
+`--fix` build output in linear time, and
+`robustness_test.mbt` fuzzes the whole pipeline (parse, check,
+render, agent JSON, reach, diff, fix idempotence) with
+deterministic pseudo-random config-shaped garbage, control
+characters, CRLF input and very long lines.
+
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-deeper OSPF/BGP checks, multi-device path simulation,
-robustness/fuzz testing on malformed input.
+deeper OSPF/BGP checks, multi-device path simulation.
 
 ## License
 

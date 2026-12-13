@@ -43,10 +43,15 @@ pub fn fix_config_with(text : String, rule_cfg : RuleConfig) -> String {
   if lines.length() > 0 && lines[lines.length() - 1] == "" {
     lines.pop() |> ignore
   }
-  let replace_at : Array[Int] = []
+  // Line-indexed edit tables (index = line number, "" = no edit):
+  // scanning a list of edits for every line is O(lines * edits),
+  // which made --fix on a 20k-line generated config take seconds.
   let replace_with : Array[String] = []
-  let insert_after : Array[Int] = []
   let insert_text : Array[String] = []
+  for i = 0; i <= lines.length(); i = i + 1 {
+    replace_with.push("")
+    insert_text.push("")
+  }
   let mut prepend = ""
   let appends : Array[String] = []
   let unresolved : Array[Issue] = []
@@ -54,22 +59,21 @@ pub fn fix_config_with(text : String, rule_cfg : RuleConfig) -> String {
     match issue.rule {
       "shutdown-with-ip" =>
         for iface in cfg.interfaces {
-          if iface.ip_line == issue.line && iface.shutdown_line > 0 {
-            replace_at.push(iface.shutdown_line)
-            replace_with.push(" no shutdown")
+          if iface.ip_line == issue.line && iface.shutdown_line > 0 &&
+            iface.shutdown_line <= lines.length() {
+            replace_with[iface.shutdown_line] = " no shutdown"
           }
         }
-      "duplicate-ip" | "duplicate-vlan" | "acl-shadowed-entry" => {
-        replace_at.push(issue.line)
-        replace_with.push(
-          "! CfgDoctor: disabled (" + issue.rule + "): " +
-          lines[issue.line - 1].trim().to_owned(),
-        )
-      }
-      "missing-description" => {
-        insert_after.push(issue.line)
-        insert_text.push(" description TODO: describe this link")
-      }
+      "duplicate-ip" | "duplicate-vlan" | "acl-shadowed-entry" =>
+        if issue.line >= 1 && issue.line <= lines.length() {
+          replace_with[issue.line] =
+            "! CfgDoctor: disabled (" + issue.rule + "): " +
+            lines[issue.line - 1].trim().to_owned()
+        }
+      "missing-description" =>
+        if issue.line >= 1 && issue.line <= lines.length() {
+          insert_text[issue.line] = " description TODO: describe this link"
+        }
       "missing-hostname" =>
         prepend = "hostname Router\n! CfgDoctor: placeholder hostname, rename me\n"
       "vlan-interface-undefined" =>
@@ -84,32 +88,33 @@ pub fn fix_config_with(text : String, rule_cfg : RuleConfig) -> String {
       _ => unresolved.push(issue)
     }
   }
-  let mut out = prepend
+  // StringBuilder, not concatenation in a loop: --fix on a large
+  // config must stay linear in the input size.
+  let out = StringBuilder()
+  out.write_string(prepend)
   for i = 0; i < lines.length(); i = i + 1 {
     let line_no = i + 1
-    let mut rendered = lines[i]
-    for j = 0; j < replace_at.length(); j = j + 1 {
-      if replace_at[j] == line_no {
-        rendered = replace_with[j]
-      }
+    let rendered = if replace_with[line_no] != "" {
+      replace_with[line_no]
+    } else {
+      lines[i]
     }
-    out = out + rendered + "\n"
-    for j = 0; j < insert_after.length(); j = j + 1 {
-      if insert_after[j] == line_no {
-        out = out + insert_text[j] + "\n"
-      }
+    out.write_string(rendered + "\n")
+    if insert_text[line_no] != "" {
+      out.write_string(insert_text[line_no] + "\n")
     }
   }
   for extra in appends {
-    out = out + extra + "\n"
+    out.write_string(extra + "\n")
   }
   if unresolved.length() > 0 && !text.contains("! CfgDoctor: unresolved") {
-    out = out + "!\n! CfgDoctor: unresolved, needs a human decision:\n"
+    out.write_string("!\n! CfgDoctor: unresolved, needs a human decision:\n")
     for issue in unresolved {
-      out = out +
+      out.write_string(
         "!   [line " + issue.line.to_string() + "] " + issue.rule +
-        ": " + issue.message + "\n"
+        ": " + issue.message + "\n",
+      )
     }
   }
-  out
+  out.to_string()
 }

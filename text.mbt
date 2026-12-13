@@ -48,17 +48,19 @@ pub fn parse_uint(s : String) -> Int {
 ///|
 /// Escape a string for embedding in JSON output.
 pub fn json_escape(s : String) -> String {
-  let mut out = ""
+  // StringBuilder: per-character concatenation is quadratic on
+  // long messages/file names.
+  let out = StringBuilder()
   for c in s {
     if c == '"' {
-      out = out + "\\\""
+      out.write_string("\\\"")
     } else if c == '\\' {
-      out = out + "\\\\"
+      out.write_string("\\\\")
     } else if c == '\n' {
-      out = out + "\\n"
+      out.write_string("\\n")
     } else {
-      out = out + c.to_string()
+      out.write_char(c)
     }
   }
-  out
+  out.to_string()
 }

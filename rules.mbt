@@ -78,20 +78,38 @@ fn check_interfaces(cfg : Config, issues : Array[Issue]) -> Unit {
       }
     }
   }
-  // Rule: the same address assigned to two interfaces.
-  for i = 0; i < cfg.interfaces.length(); i = i + 1 {
-    for j = i + 1; j < cfg.interfaces.length(); j = j + 1 {
-      let a = cfg.interfaces[i]
-      let b = cfg.interfaces[j]
-      if a.ip != "" && a.ip == b.ip {
-        issues.push({
-          rule: "duplicate-ip",
-          severity: "error",
-          line: b.ip_line,
-          message: "address \{b.ip} is used by both \{a.name} and \{b.name}",
-          fix: "interface \{b.name}\n ip address <unused-address> \{b.mask}",
-        })
+  // Rule: the same address assigned to two interfaces. One issue
+  // per extra occurrence, naming the first interface that claimed
+  // the address -- not one per pair: with n interfaces sharing an
+  // address, pairwise reporting emits O(n^2) issues (a generated
+  // or corrupted config with 1000 duplicates produced ~500k
+  // issues and the report rendering ran out of memory), and the
+  // extra copies carry no extra information.
+  let seen_ips : Array[String] = []
+  let seen_ip_owners : Array[String] = []
+  for iface in cfg.interfaces {
+    if iface.ip == "" {
+      continue
+    }
+    let mut owner = ""
+    let mut found = false
+    for i = 0; i < seen_ips.length(); i = i + 1 {
+      if seen_ips[i] == iface.ip {
+        owner = seen_ip_owners[i]
+        found = true
       }
+    }
+    if !found {
+      seen_ips.push(iface.ip)
+      seen_ip_owners.push(iface.name)
+    } else {
+      issues.push({
+        rule: "duplicate-ip",
+        severity: "error",
+        line: iface.ip_line,
+        message: "address \{iface.ip} is used by both \{owner} and \{iface.name}",
+        fix: "interface \{iface.name}\n ip address <unused-address> \{iface.mask}",
+      })
     }
   }
 }
@@ -230,17 +248,20 @@ fn check_acls(cfg : Config, issues : Array[Issue]) -> Unit {
 
 ///|
 fn check_vlans(cfg : Config, issues : Array[Issue]) -> Unit {
-  for i = 0; i < cfg.vlans.length(); i = i + 1 {
-    for j = i + 1; j < cfg.vlans.length(); j = j + 1 {
-      if cfg.vlans[i].id == cfg.vlans[j].id {
-        issues.push({
-          rule: "duplicate-vlan",
-          severity: "warning",
-          line: cfg.vlans[j].line,
-          message: "vlan \{cfg.vlans[j].id} is defined more than once",
-          fix: "remove the duplicate vlan \{cfg.vlans[j].id} block",
-        })
-      }
+  // One issue per extra definition (see duplicate-ip: pairwise
+  // reporting is O(n^2) issues on generated/corrupted input).
+  let seen_vlans : Array[Int] = []
+  for vlan in cfg.vlans {
+    if seen_vlans.contains(vlan.id) {
+      issues.push({
+        rule: "duplicate-vlan",
+        severity: "warning",
+        line: vlan.line,
+        message: "vlan \{vlan.id} is defined more than once",
+        fix: "remove the duplicate vlan \{vlan.id} block",
+      })
+    } else {
+      seen_vlans.push(vlan.id)
     }
   }
   // Rule: addressed interface without a description is hard to audit.
@@ -379,20 +400,33 @@ fn check_ospf(cfg : Config, issues : Array[Issue]) -> Unit {
       }
     }
   }
-  // Two OSPF processes sharing one router-id confuse adjacency state.
-  for i = 0; i < cfg.ospf.length(); i = i + 1 {
-    for j = i + 1; j < cfg.ospf.length(); j = j + 1 {
-      let a = cfg.ospf[i]
-      let b = cfg.ospf[j]
-      if a.router_id != "" && a.router_id == b.router_id {
-        issues.push({
-          rule: "ospf-duplicate-router-id",
-          severity: "error",
-          line: b.router_id_line,
-          message: "router-id \{b.router_id} is used by both ospf \{a.process_id} and ospf \{b.process_id}",
-          fix: "router ospf \{b.process_id}\n router-id <unique-ip>",
-        })
+  // Two OSPF processes sharing one router-id confuse adjacency
+  // state. One issue per extra process (see duplicate-ip).
+  let seen_rids : Array[String] = []
+  let seen_rid_owners : Array[Int] = []
+  for proc in cfg.ospf {
+    if proc.router_id == "" {
+      continue
+    }
+    let mut owner = -1
+    let mut found = false
+    for i = 0; i < seen_rids.length(); i = i + 1 {
+      if seen_rids[i] == proc.router_id {
+        owner = seen_rid_owners[i]
+        found = true
       }
+    }
+    if !found {
+      seen_rids.push(proc.router_id)
+      seen_rid_owners.push(proc.process_id)
+    } else {
+      issues.push({
+        rule: "ospf-duplicate-router-id",
+        severity: "error",
+        line: proc.router_id_line,
+        message: "router-id \{proc.router_id} is used by both ospf \{owner} and ospf \{proc.process_id}",
+        fix: "router ospf \{proc.process_id}\n router-id <unique-ip>",
+      })
     }
   }
 }

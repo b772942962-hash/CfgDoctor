@@ -148,75 +148,42 @@ pub fn render_agent_json_with_config(
       blocking = blocking + 1
     }
   }
-  let mut out = "{\n"
-  out = out + "  \"schema\": \"cfgdoctor.agent/v1\",\n"
-  out = out + "  \"tool\": \"CfgDoctor\",\n"
-  out = out + "  \"file\": \"" + json_escape(file) + "\",\n"
-  out = out +
-    "  \"rule_config\": {\"flags\": \"" + json_escape(flags.trim().to_owned()) +
-    "\", \"disabled\": " + json_string_array(rule_cfg.disabled) +
-    ", \"only\": " + json_string_array(rule_cfg.only) +
-    ", \"severity_overrides\": {" +
-    severity_overrides_json(rule_cfg) + "}},\n"
-  out = out +
-    "  \"summary\": {\"issues\": " + issues.length().to_string() +
-    ", \"errors\": " + errors.to_string() +
-    ", \"warnings\": " + warnings.to_string() +
-    ", \"auto_fixable\": " + auto_fixable.to_string() +
-    ", \"needs_decision\": " +
-    (issues.length() - auto_fixable).to_string() +
-    ", \"obligations_open\": " + obligations.length().to_string() +
-    ", \"obligations_blocking\": " + blocking.to_string() + "},\n"
-  out = out + "  \"issues\": ["
+  let out = StringBuilder()
+  out.write_string("{\n")
+  out.write_string("  \"schema\": \"cfgdoctor.agent/v1\",\n")
+  out.write_string("  \"tool\": \"CfgDoctor\",\n")
+  out.write_string("  \"file\": \"" + json_escape(file) + "\",\n")
+  out.write_string("  \"rule_config\": {\"flags\": \"" + json_escape(flags.trim().to_owned()) + "\", \"disabled\": " + json_string_array(rule_cfg.disabled) + ", \"only\": " + json_string_array(rule_cfg.only) + ", \"severity_overrides\": {" + severity_overrides_json(rule_cfg) + "}},\n")
+  out.write_string("  \"summary\": {\"issues\": " + issues.length().to_string() + ", \"errors\": " + errors.to_string() + ", \"warnings\": " + warnings.to_string() + ", \"auto_fixable\": " + auto_fixable.to_string() + ", \"needs_decision\": " + (issues.length() - auto_fixable).to_string() + ", \"obligations_open\": " + obligations.length().to_string() + ", \"obligations_blocking\": " + blocking.to_string() + "},\n")
+  out.write_string("  \"issues\": [")
   let mut first = true
   for issue in issues {
     if !first {
-      out = out + ","
+      out.write_string(",")
     }
     first = false
-    out = out +
-      "\n    {\"rule\": \"" + json_escape(issue.rule) +
-      "\", \"severity\": \"" + json_escape(issue.severity) +
-      "\", \"line\": " + issue.line.to_string() +
-      ", \"message\": \"" + json_escape(issue.message) +
-      "\", \"fix\": \"" + json_escape(issue.fix) +
-      "\", \"auto_fixable\": " +
-      (if is_auto_fixable(issue.rule) { "true" } else { "false" }) + "}"
+    out.write_string("\n    {\"rule\": \"" + json_escape(issue.rule) + "\", \"severity\": \"" + json_escape(issue.severity) + "\", \"line\": " + issue.line.to_string() + ", \"message\": \"" + json_escape(issue.message) + "\", \"fix\": \"" + json_escape(issue.fix) + "\", \"auto_fixable\": " + (if is_auto_fixable(issue.rule) { "true" } else { "false" }) + "}")
   }
   if issues.length() > 0 {
-    out = out + "\n  "
+    out.write_string("\n  ")
   }
-  out = out + "],\n"
-  out = out + "  \"obligations\": ["
+  out.write_string("],\n")
+  out.write_string("  \"obligations\": [")
   let mut first_obl = true
   for obligation in obligations {
     if !first_obl {
-      out = out + ","
+      out.write_string(",")
     }
     first_obl = false
-    out = out +
-      "\n    {\"id\": \"" + json_escape(obligation.id) +
-      "\", \"rule\": \"" + json_escape(obligation.rule) +
-      "\", \"severity\": \"" + json_escape(obligation.severity) +
-      "\", \"line\": " + obligation.line.to_string() +
-      ", \"status\": \"open\", \"blocking\": " +
-      (if obligation.blocking { "true" } else { "false" }) +
-      ", \"requirement\": \"" + json_escape(obligation.requirement) +
-      "\", \"discharge_via\": \"" + json_escape(obligation.discharge_via) +
-      "\", \"requires\": \"" + json_escape(obligation.requires) + "\"}"
+    out.write_string("\n    {\"id\": \"" + json_escape(obligation.id) + "\", \"rule\": \"" + json_escape(obligation.rule) + "\", \"severity\": \"" + json_escape(obligation.severity) + "\", \"line\": " + obligation.line.to_string() + ", \"status\": \"open\", \"blocking\": " + (if obligation.blocking { "true" } else { "false" }) + ", \"requirement\": \"" + json_escape(obligation.requirement) + "\", \"discharge_via\": \"" + json_escape(obligation.discharge_via) + "\", \"requires\": \"" + json_escape(obligation.requires) + "\"}")
   }
   if obligations.length() > 0 {
-    out = out + "\n  "
+    out.write_string("\n  ")
   }
-  out = out + "],\n"
-  out = out +
-    "  \"next_actions\": {\n" +
-    "    \"auto_repair_command\": \"" + json_escape(fix_command) + "\",\n" +
-    "    \"verify_command\": \"" + json_escape(verify) + "\",\n" +
-    "    \"done_when\": \"summary.errors == 0 (equivalently summary.obligations_blocking == 0)\",\n" +
-    "    \"closure_rule\": \"an obligation closes only when a fresh --agent run no longer reports its issue; advisory (warning) obligations do not block completion\"\n" +
-    "  }\n"
-  out + "}\n"
+  out.write_string("],\n")
+  out.write_string("  \"next_actions\": {\n" + "    \"auto_repair_command\": \"" + json_escape(fix_command) + "\",\n" + "    \"verify_command\": \"" + json_escape(verify) + "\",\n" + "    \"done_when\": \"summary.errors == 0 (equivalently summary.obligations_blocking == 0)\",\n" + "    \"closure_rule\": \"an obligation closes only when a fresh --agent run no longer reports its issue; advisory (warning) obligations do not block completion\"\n" + "  }\n")
+  out.write_string("}\n")
+  out.to_string()
 }
 
 ///|
