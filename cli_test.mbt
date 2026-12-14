@@ -88,3 +88,37 @@ test "parse_args: diff validation" {
     @CfgDoctor.parse_args(["diff", "a.cfg", "b.cfg", "--fix"]).error != "",
   )
 }
+
+test "parse_args: path command with several device files" {
+  let opts = @CfgDoctor.parse_args([
+    "path", "r1.cfg", "r2.cfg", "r3.cfg",
+    "--from", "192.168.1.50", "--to", "192.168.3.50",
+    "--proto", "tcp", "--dport", "443", "--json",
+  ])
+  assert_eq(opts.error, "")
+  assert_eq(opts.command, "path")
+  assert_eq(opts.paths.length(), 3)
+  assert_true(opts.json)
+}
+
+test "parse_args: path validation" {
+  assert_true(
+    @CfgDoctor.parse_args(["path", "--from", "192.168.1.1", "--to", "8.8.8.8"])
+    .error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["path", "r1.cfg", "--to", "8.8.8.8"]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args([
+      "path", "r1.cfg", "r2.cfg", "--from", "192.168.1.1",
+      "--to", "8.8.8.8", "--disable", "acl-unbound",
+    ]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args([
+      "path", "r1.cfg", "--from", "192.168.1.1", "--to", "8.8.8.8",
+      "--flow", "192.168.1.1>8.8.8.8",
+    ]).error != "",
+  )
+}

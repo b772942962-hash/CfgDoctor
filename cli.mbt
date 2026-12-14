@@ -10,7 +10,7 @@ pub struct CliOptions {
   clean : Bool // diagnose the built-in clean sample instead
   help : Bool
   error : String // non-empty when the arguments are invalid
-  command : String // "" = diagnose, "reach" = reachability simulation
+  command : String // "" = diagnose, "reach"/"path"/"diff" subcommands
   from_ip : String // reach: source address
   to_ip : String // reach: destination address
   proto : String // reach: ip | tcp | udp | icmp
@@ -29,6 +29,7 @@ pub fn usage_text() -> String {
   "Usage:\n" +
   "  cfgdoctor [options] [config-file-or-dir ...]\n" +
   "  cfgdoctor reach <config-file> --from <ip> --to <ip> [options]\n" +
+  "  cfgdoctor path <config-file>... --from <ip> --to <ip> [options]\n" +
   "  cfgdoctor diff <old-file> <new-file> [options]\n" +
   "\n" +
   "Arguments:\n" +
@@ -60,6 +61,18 @@ pub fn usage_text() -> String {
   "                      (exit 0 when reachable, 1 otherwise)\n" +
   "  --proto <p>         flow protocol: ip (default), tcp, udp, icmp\n" +
   "  --dport <n>         flow destination port (tcp/udp)\n" +
+  "\n" +
+  "Multi-device path simulation:\n" +
+  "  path <config-file>... --from <ip> --to <ip>\n" +
+  "                      simulate forwarding across every supplied\n" +
+  "                      device: each next hop hands off to the\n" +
+  "                      device owning that address, entering on\n" +
+  "                      that interface so transit inbound ACLs\n" +
+  "                      apply. Verdict: delivered / blocked-by-acl /\n" +
+  "                      no-route / loop / no-ingress /\n" +
+  "                      ambiguous-start / unknown-nexthop /\n" +
+  "                      ambiguous-nexthop (exit 0 only when\n" +
+  "                      delivered). --proto/--dport/--json as reach.\n" +
   "\n" +
   "Semantic diff:\n" +
   "  diff <old> <new>    compare two configs by effect, not lines:\n" +
@@ -93,7 +106,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   let mut i = 0
   while i < args.length() {
     let arg = args[i]
-    if i == 0 && (arg == "reach" || arg == "diff") {
+    if i == 0 && (arg == "reach" || arg == "path" || arg == "diff") {
       command = arg
     } else if arg == "--json" {
       json = true
@@ -190,26 +203,28 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   } else if flows.length() > 0 {
     error = "--flow only works with the diff command"
   }
-  if command == "reach" {
-    if paths.length() != 1 {
+  if command == "reach" || command == "path" {
+    if command == "reach" && paths.length() != 1 {
       error = "reach needs exactly one config file"
+    } else if command == "path" && paths.length() == 0 {
+      error = "path needs at least one config file (usually several)"
     } else if from_ip == "" || to_ip == "" {
-      error = "reach needs --from <ip> and --to <ip>"
+      error = command + " needs --from <ip> and --to <ip>"
     } else if parse_ipv4(from_ip) < 0L || parse_ipv4(to_ip) < 0L {
-      error = "reach --from/--to must be valid IPv4 addresses"
+      error = command + " --from/--to must be valid IPv4 addresses"
     } else if proto != "ip" && proto != "tcp" && proto != "udp" &&
       proto != "icmp" {
       error = "--proto must be ip, tcp, udp or icmp"
     } else if fix || clean || agent {
-      error = "reach cannot be combined with --fix/--clean/--agent"
+      error = command + " cannot be combined with --fix/--clean/--agent"
     }
   } else if from_ip != "" || to_ip != "" {
-    error = "--from/--to only work with the reach command"
+    error = "--from/--to only work with the reach/path commands"
   }
   // Rule configuration is validated here so a typo'd rule name
   // fails as a usage error instead of silently weakening a gate.
-  // reach simulates forwarding, not rules, so rule options there
-  // would be a silent no-op: reject them.
+  // reach/path simulate forwarding, not rules, so rule options
+  // there would be a silent no-op: reject them.
   if error == "" {
     let (_, rule_error) = parse_rule_config(
       disable_specs,
@@ -218,10 +233,10 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     )
     if rule_error != "" {
       error = rule_error
-    } else if command == "reach" &&
+    } else if (command == "reach" || command == "path") &&
       (disable_specs.length() > 0 || only_specs.length() > 0 ||
         severity_specs.length() > 0) {
-      error = "--disable/--only/--severity do not apply to reach"
+      error = "--disable/--only/--severity do not apply to " + command
     }
   }
   {

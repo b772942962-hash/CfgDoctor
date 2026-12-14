@@ -78,6 +78,30 @@ fn main {
     // 0 = reachable, 1 = blocked-by-acl / no-route.
     @env.exit(if result.verdict == "reachable" { 0 } else { 1 })
   }
+  if opts.command == "path" {
+    let devices : Array[@CfgDoctor.DeviceCfg] = []
+    for path in opts.paths {
+      let cfg = @CfgDoctor.parse_config(read_or_exit(path))
+      // Hostname names the device in the trace; fall back to the
+      // file path when the config has none.
+      let name = if cfg.hostname != "" { cfg.hostname } else { path }
+      devices.push({ name, cfg })
+    }
+    let result = @CfgDoctor.simulate_path(
+      devices,
+      opts.from_ip,
+      opts.to_ip,
+      opts.proto,
+      opts.dport,
+    )
+    if opts.json {
+      println(@CfgDoctor.render_path_json(result))
+    } else {
+      println(@CfgDoctor.render_path_text(result))
+    }
+    // 0 = delivered, 1 = blocked / unroutable / ambiguous / loop.
+    @env.exit(if result.verdict == "delivered" { 0 } else { 1 })
+  }
   if opts.command == "diff" {
     let old_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[0]))
     let new_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[1]))

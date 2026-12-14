@@ -24,6 +24,7 @@ moon run cmd/main --target native -- --json examples/broken.cfg
 moon run cmd/main --target native -- --fix examples/broken.cfg
 moon run cmd/main --target native -- examples/          # batch-check a directory
 moon run cmd/main --target native -- reach examples/reachability.cfg --from 192.168.1.50 --to 198.51.100.10 --proto tcp --dport 443
+moon run cmd/main --target native -- path examples/path-r1.cfg examples/path-r2.cfg examples/path-r3.cfg --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443
 moon run cmd/main --target native -- --agent examples/broken.cfg
 moon run cmd/main --target native -- --disable missing-description --severity missing-hostname=error examples/broken.cfg
 moon run cmd/main --target native -- diff examples/diff-before.cfg examples/diff-after.cfg
@@ -46,8 +47,9 @@ CfgDoctor found 7 issue(s):
 
 Example inputs live in `examples/` (`broken.cfg`, `clean.cfg`,
 `routing.cfg` with OSPF/BGP problems, and `reachability.cfg` for the
-forwarding simulation below, and `diff-before.cfg`/`diff-after.cfg`
-for semantic diff). Passing several files or a
+forwarding simulation below, `path-r1.cfg`/`path-r2.cfg`/`path-r3.cfg`
+for the multi-device path simulation, and
+`diff-before.cfg`/`diff-after.cfg` for semantic diff). Passing several files or a
 directory batch-checks them all and prints a per-file report plus a
 summary; `--json` then emits `[{"file": ..., "issues": [...]}, ...]`.
 
@@ -83,6 +85,55 @@ or `no-route`, each step cites the config line behind the decision,
 and `--json` emits the same trace for tooling. Exit code is 0 when
 reachable, 1 otherwise. `examples/reachability.cfg` demonstrates all
 three verdicts.
+
+## Multi-device path simulation (`path`)
+
+`reach` simulates one device; `path` chains that simulation across
+every supplied config until the packet is delivered or dies:
+
+```bash
+cfgdoctor path examples/path-r1.cfg examples/path-r2.cfg examples/path-r3.cfg \
+  --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443
+```
+
+```
+CfgDoctor path: delivered
+  flow: 192.168.1.50 -> 192.168.3.50 proto tcp dport 443
+  devices: R1 -> R2 -> R3
+  source 192.168.1.50 is on a connected subnet of R1; the packet enters there
+  R1 -> R2 via next hop 10.0.12.2 (enters on GigabitEthernet0/0)
+  R2 -> R3 via next hop 10.0.23.2 (enters on GigabitEthernet0/0)
+  R3: destination is directly connected or local via GigabitEthernet0/1; delivered
+  [R2] reachable
+    ingress interface GigabitEthernet0/0 (arrived from previous hop, line 4)
+    inbound ACL TRANSIT-IN on GigabitEthernet0/0: permit (line 12)
+    ...
+```
+
+The handoff between hops is address ownership: when a device
+forwards to next hop N, the next device is the one whose up
+interface owns N, and the packet enters it on that interface — so
+**transit inbound ACLs are evaluated**, which single-device
+simulation structurally cannot see (on R2 alone, the source is on
+none of its subnets, so `reach` never consults TRANSIT-IN; in the
+example, `--to 192.168.3.66` is blocked by exactly that ACL). Each
+hop keeps its full forwarding trace with line numbers, and
+`--json` emits `cfgdoctor.path/v1` (verdict, device chain, per-hop
+ingress/egress/next-hop and traces) for agents and CI.
+
+Where the configs alone do not determine the path, the verdict
+says so instead of guessing: `no-ingress` (no supplied device has
+the source on a connected subnet), `ambiguous-start` (several do —
+the host's gateway choice is not in these configs),
+`unknown-nexthop` (the next hop belongs to no supplied device:
+supply its config, or the path leaves the modelled topology, e.g.
+an ISP gateway), `ambiguous-nexthop` (several devices own the
+next-hop address — a duplicate address across devices), and
+`loop` (forwarding revisits a device, e.g. mutual default
+routes). A link whose receiving side does not consider the sender
+on-link under its own mask is flagged as a mask-mismatch warning,
+since return traffic would break even though forward traffic
+passes. Exit code is 0 only when `delivered`.
 
 ## Semantic diff (`diff`)
 
@@ -209,7 +260,7 @@ operator has explicitly accepted it. The `--agent` document
 records the gate it ran under (`rule_config`) and its
 verify/fix commands reproduce the flags, so an agent cannot close
 obligations by re-running under a relaxed gate and claiming the
-default one passed. `reach` rejects rule flags: it simulates
+default one passed. `reach`/`path` reject rule flags: they simulate
 forwarding, not rules, and accepting them would be a silent no-op.
 
 ## Exit codes
@@ -217,7 +268,7 @@ forwarding, not rules, and accepting them would be a silent no-op.
 | Code | Meaning |
 |---|---|
 | 0 | No error-severity issues (warnings alone do not fail) |
-| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `diff` found a regression (new error or lost flow) |
+| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff` found a regression (new error or lost flow) |
 | 2 | Usage error or unreadable input file |
 
 ## CI integration
@@ -318,7 +369,11 @@ instead of guessing.
   ingress ACL -> route lookup (with next-hop recursion) -> egress
   ACL on the parsed config; it does not model the next device, NAT,
   policy routing, or dynamic-route state. `diff` probe verdicts
-  inherit the same boundary.
+  inherit the same boundary. `path` extends the same simulation
+  across the supplied devices, handing off by next-hop address
+  ownership; devices not supplied are outside the model
+  (`unknown-nexthop`), and NAT/policy routing/dynamic-route state
+  remain unmodelled on every hop.
 - **Warnings are audit heuristics, not errors.** Missing
   hostname/description, unbound ACL, iBGP without update-source and
   similar warnings flag configurations that work but are hard to
@@ -337,6 +392,7 @@ let agent  = @CfgDoctor.render_agent_json(issues, "router.cfg")
 let table  = @CfgDoctor.build_routing_table(cfg)
 let route  = @CfgDoctor.lookup_route(table, @CfgDoctor.parse_ipv4("8.8.8.8"))
 let flow   = @CfgDoctor.simulate_reach(cfg, "192.168.1.50", "198.51.100.10", "tcp", 443)
+let path   = @CfgDoctor.simulate_path(devices, "192.168.1.50", "192.168.3.50", "tcp", 443) // devices: Array[DeviceCfg]
 let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
 let (gate, err) = @CfgDoctor.parse_rule_config(["acl-unbound"], [], ["missing-hostname=error"])
 let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad specs
@@ -354,6 +410,8 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
 - `routing.mbt` — routing-table construction + longest-prefix match
 - `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
   egress ACL, explainable trace (text/JSON)
+- `path.mbt` — multi-device path simulation: next-hop-ownership
+  handoffs, transit ACLs, loop/ambiguity verdicts (text/JSON)
 - `diff.mbt` — semantic diff: structure, RIB delta, issue delta,
   probe-flow impact (gained/lost/path-changed), regression gate
 - `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
@@ -362,7 +420,7 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
 - `fix.mbt` — `--fix` automatic repair rewriting
 - `cli.mbt` — command-line argument parsing (unit-tested)
 - `cmd/main/` — CLI entry point
-- `examples/` — broken / clean / routing / reachability / diff samples
+- `examples/` — broken / clean / routing / reachability / path / diff samples
 
 ## Robustness
 
@@ -380,7 +438,8 @@ characters, CRLF input and very long lines.
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-deeper OSPF/BGP checks, multi-device path simulation.
+deeper OSPF/BGP checks (neighbour reachability, area consistency),
+return-path (reverse-flow) verification for `path`.
 
 ## License
 
