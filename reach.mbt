@@ -35,6 +35,26 @@ pub fn simulate_reach(
   proto : String,
   dport : Int,
 ) -> ReachResult {
+  simulate_reach_via(cfg, from_ip, to_ip, proto, dport, "")
+}
+
+///|
+/// Like `simulate_reach`, but the packet is known to arrive on
+/// `ingress_interface` (multi-device path simulation: the previous
+/// hop forwarded it to one of this device's addresses). That
+/// interface's inbound ACL is then evaluated even though the source
+/// is not on any of this device's subnets — which is exactly where
+/// transit ACLs bite, and what a single-device simulation cannot
+/// see. An empty `ingress_interface` means "infer from the source
+/// subnet", the single-device behaviour.
+pub fn simulate_reach_via(
+  cfg : Config,
+  from_ip : String,
+  to_ip : String,
+  proto : String,
+  dport : Int,
+  ingress_interface : String,
+) -> ReachResult {
   let steps : Array[String] = []
   let src = parse_ipv4(from_ip)
   let dst = parse_ipv4(to_ip)
@@ -51,6 +71,53 @@ pub fn simulate_reach(
       egress_interface: "",
       nexthop: "",
       steps,
+    }
+  }
+  // Known transit ingress: evaluate that interface's inbound ACL
+  // before anything else, local delivery included (an inbound ACL
+  // applies to packets addressed to the device itself too).
+  if ingress_interface != "" {
+    for iface in cfg.interfaces {
+      if iface.name == ingress_interface {
+        steps.push(
+          "ingress interface " + iface.name +
+          " (arrived from previous hop, line " +
+          iface.ip_line.to_string() + ")",
+        )
+        if iface.shutdown {
+          steps.push("ingress interface " + iface.name + " is shutdown")
+          return {
+            verdict: "no-route",
+            from_ip,
+            to_ip,
+            proto,
+            dport,
+            egress_interface: iface.name,
+            nexthop: "",
+            steps,
+          }
+        }
+        if iface.acl_in != "" {
+          let decision = eval_acl(cfg, iface.acl_in, src, dst, proto, dport)
+          steps.push(
+            "inbound ACL " + iface.acl_in + " on " + iface.name + ": " +
+            decision_text(decision),
+          )
+          if decision.action == "deny" {
+            return {
+              verdict: "blocked-by-acl",
+              from_ip,
+              to_ip,
+              proto,
+              dport,
+              egress_interface: iface.name,
+              nexthop: "",
+              steps,
+            }
+          }
+        }
+        break
+      }
     }
   }
   // Local delivery: destination is one of our own addresses.
@@ -72,7 +139,9 @@ pub fn simulate_reach(
       }
     }
   }
-  // Ingress ACL on the interface whose subnet the source belongs to.
+  // Ingress ACL on the interface whose subnet the source belongs to
+  // (skipped when the ingress interface is already known).
+  if ingress_interface == "" {
   for iface in cfg.interfaces {
     if iface.ip == "" || iface.shutdown {
       continue
@@ -106,6 +175,7 @@ pub fn simulate_reach(
       }
       break
     }
+  }
   }
   // Routing with next-hop recursion.
   let table = build_routing_table(cfg)
