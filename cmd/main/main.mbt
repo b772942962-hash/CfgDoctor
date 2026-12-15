@@ -87,6 +87,23 @@ fn main {
       let name = if cfg.hostname != "" { cfg.hostname } else { path }
       devices.push({ name, cfg })
     }
+    if opts.return_path {
+      let both = @CfgDoctor.simulate_bidirectional_path(
+        devices,
+        opts.from_ip,
+        opts.to_ip,
+        opts.proto,
+        opts.dport,
+      )
+      if opts.json {
+        println(@CfgDoctor.render_bidirectional_path_json(both))
+      } else {
+        println(@CfgDoctor.render_bidirectional_path_text(both))
+      }
+      // 0 only when both directions deliver; a return-<verdict>
+      // one-way path exits 1 like any other non-delivery.
+      @env.exit(if both.verdict == "delivered" { 0 } else { 1 })
+    }
     let result = @CfgDoctor.simulate_path(
       devices,
       opts.from_ip,

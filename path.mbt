@@ -361,11 +361,122 @@ fn visited_names(devices : Array[DeviceCfg], visited : Array[Int]) -> String {
 }
 
 ///|
+/// Forward + return verification of one flow. One-way delivery is
+/// the classic silent failure — the request arrives, the reply has
+/// no route back (or is ACL-blocked), and the application just
+/// times out — so `path --return` simulates both directions and
+/// also reports whether they traverse the same devices in reverse
+/// order (asymmetric paths break stateful middleboxes even when
+/// both directions individually deliver).
+pub(all) struct BidirectionalPathResult {
+  // delivered | <forward verdict> | return-<return verdict>
+  verdict : String
+  forward : PathResult
+  return_path : PathResult
+  symmetric : Bool // both delivered via reverse-order device chains
+  steps : Array[String] // bidirectional-level explanations
+}
+
+///|
+/// Simulate `from_ip -> to_ip` and the reply flow `to_ip -> from_ip`.
+/// The reply keeps the protocol but has no destination port: it is
+/// addressed to the sender's ephemeral source port, which the
+/// configs do not determine. Port-pinned ACL entries therefore do
+/// not match the reply in this model — an ACL that only permits
+/// e.g. `tcp any any eq 443` really does block the reply unless a
+/// reflexive/established mechanism (not modelled) lets it through.
+pub fn simulate_bidirectional_path(
+  devices : Array[DeviceCfg],
+  from_ip : String,
+  to_ip : String,
+  proto : String,
+  dport : Int,
+) -> BidirectionalPathResult {
+  let forward = simulate_path(devices, from_ip, to_ip, proto, dport)
+  let return_path = simulate_path(devices, to_ip, from_ip, proto, -1)
+  let steps : Array[String] = []
+  steps.push(
+    "return flow: " + to_ip + " -> " + from_ip + " proto " + proto +
+    " (destination port is the sender's ephemeral port, unspecified; " +
+    "port-pinned ACL entries do not match it)",
+  )
+  let mut symmetric = false
+  let verdict = if forward.verdict != "delivered" {
+    steps.push(
+      "forward path is " + forward.verdict +
+      "; the flow never arrives, so return delivery is moot " +
+      "(return verdict on its own: " + return_path.verdict + ")",
+    )
+    forward.verdict
+  } else if return_path.verdict != "delivered" {
+    steps.push(
+      "forward path delivers but the return path is " +
+      return_path.verdict +
+      ": one-way connectivity — requests arrive, replies die, " +
+      "the application sees timeouts",
+    )
+    "return-" + return_path.verdict
+  } else {
+    symmetric = chains_mirror(forward.devices, return_path.devices)
+    if symmetric {
+      steps.push(
+        "both directions deliver via the same devices in reverse " +
+        "order (symmetric path)",
+      )
+    } else {
+      steps.push(
+        "warning: asymmetric path — forward via " +
+        chain_text(forward.devices) + ", return via " +
+        chain_text(return_path.devices) +
+        "; both deliver, but stateful middleboxes/firewalls on " +
+        "only one direction will drop the flow",
+      )
+    }
+    "delivered"
+  }
+  { verdict, forward, return_path, symmetric, steps }
+}
+
+///|
+fn chains_mirror(forward : Array[String], back : Array[String]) -> Bool {
+  if forward.length() != back.length() {
+    return false
+  }
+  for i = 0; i < forward.length(); i = i + 1 {
+    if forward[i] != back[back.length() - 1 - i] {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn chain_text(names : Array[String]) -> String {
+  let mut out = ""
+  for name in names {
+    if out != "" {
+      out = out + " -> "
+    }
+    out = out + name
+  }
+  if out == "" {
+    "(no device)"
+  } else {
+    out
+  }
+}
+
+///|
 /// Human-readable multi-device path trace: path-level steps, then
 /// each device's own forwarding trace indented under its name.
 pub fn render_path_text(result : PathResult) -> String {
+  render_path_text_titled(result, "CfgDoctor path: " + result.verdict)
+}
+
+///|
+fn render_path_text_titled(result : PathResult, title : String) -> String {
   let out = StringBuilder()
-  out.write_string("CfgDoctor path: " + result.verdict + "\n")
+  out.write_string(title + "\n")
   out.write_string(
     "  flow: " + result.from_ip + " -> " + result.to_ip + " proto " +
     result.proto,
@@ -375,14 +486,7 @@ pub fn render_path_text(result : PathResult) -> String {
   }
   out.write_string("\n")
   if result.devices.length() > 0 {
-    let mut chain = ""
-    for name in result.devices {
-      if chain != "" {
-        chain = chain + " -> "
-      }
-      chain = chain + name
-    }
-    out.write_string("  devices: " + chain + "\n")
+    out.write_string("  devices: " + chain_text(result.devices) + "\n")
   }
   for step in result.steps {
     out.write_string("  " + step + "\n")
@@ -397,54 +501,123 @@ pub fn render_path_text(result : PathResult) -> String {
 }
 
 ///|
+/// Human-readable bidirectional trace: combined verdict, the
+/// bidirectional explanations, then the forward and return traces.
+pub fn render_bidirectional_path_text(
+  result : BidirectionalPathResult,
+) -> String {
+  let out = StringBuilder()
+  out.write_string("CfgDoctor path (bidirectional): " + result.verdict + "\n")
+  for step in result.steps {
+    out.write_string("  " + step + "\n")
+  }
+  out.write_string(
+    render_path_text_titled(
+      result.forward,
+      "  forward: " + result.forward.verdict,
+    ),
+  )
+  out.write_string(
+    render_path_text_titled(
+      result.return_path,
+      "  return: " + result.return_path.verdict,
+    ),
+  )
+  out.to_string()
+}
+
+///|
 /// Machine-readable path trace (`cfgdoctor.path/v1`) for agents/CI:
 /// verdict, visited device chain, path-level steps, and each hop's
 /// ingress/egress/next-hop plus its full forwarding trace.
 pub fn render_path_json(result : PathResult) -> String {
+  "{\n  \"schema\": \"cfgdoctor.path/v1\",\n" +
+  path_json_fields(result, result.verdict, "  ", "") + "}\n"
+}
+
+///|
+/// Bidirectional trace as JSON: the forward trace's fields at top
+/// level (so existing `cfgdoctor.path/v1` consumers keep working),
+/// with the combined verdict, `forward_verdict`, `symmetric`, and
+/// the full return trace nested under `return`.
+pub fn render_bidirectional_path_json(
+  result : BidirectionalPathResult,
+) -> String {
+  let extra = ",\n  \"forward_verdict\": \"" +
+    json_escape(result.forward.verdict) + "\",\n  \"symmetric\": " +
+    result.symmetric.to_string() + ",\n  \"bidirectional_steps\": " +
+    json_string_array(result.steps) + ",\n  \"return\": {\n" +
+    path_json_fields(
+      result.return_path,
+      result.return_path.verdict,
+      "    ",
+      "",
+    ) + "  }"
+  "{\n  \"schema\": \"cfgdoctor.path/v1\",\n" +
+  path_json_fields(result.forward, result.verdict, "  ", extra) + "}\n"
+}
+
+///|
+/// The fields of one path object (no enclosing braces), each line
+/// prefixed with `indent`; `extra` is appended after the hops array
+/// (it carries its own leading comma) for the bidirectional form.
+fn path_json_fields(
+  result : PathResult,
+  verdict : String,
+  indent : String,
+  extra : String,
+) -> String {
   let out = StringBuilder()
-  out.write_string("{\n  \"schema\": \"cfgdoctor.path/v1\",\n")
-  out.write_string("  \"verdict\": \"" + json_escape(result.verdict) + "\",\n")
-  out.write_string("  \"from\": \"" + json_escape(result.from_ip) + "\",\n")
-  out.write_string("  \"to\": \"" + json_escape(result.to_ip) + "\",\n")
-  out.write_string("  \"proto\": \"" + json_escape(result.proto) + "\",\n")
-  out.write_string("  \"dport\": " + result.dport.to_string() + ",\n")
   out.write_string(
-    "  \"devices\": " + json_string_array(result.devices) + ",\n",
+    indent + "\"verdict\": \"" + json_escape(verdict) + "\",\n",
   )
-  out.write_string("  \"steps\": " + json_string_array(result.steps) + ",\n")
-  out.write_string("  \"hops\": [")
+  out.write_string(
+    indent + "\"from\": \"" + json_escape(result.from_ip) + "\",\n",
+  )
+  out.write_string(indent + "\"to\": \"" + json_escape(result.to_ip) + "\",\n")
+  out.write_string(
+    indent + "\"proto\": \"" + json_escape(result.proto) + "\",\n",
+  )
+  out.write_string(indent + "\"dport\": " + result.dport.to_string() + ",\n")
+  out.write_string(
+    indent + "\"devices\": " + json_string_array(result.devices) + ",\n",
+  )
+  out.write_string(
+    indent + "\"steps\": " + json_string_array(result.steps) + ",\n",
+  )
+  out.write_string(indent + "\"hops\": [")
   let mut first_hop = true
   for hop in result.hops {
     if !first_hop {
       out.write_string(",")
     }
     first_hop = false
-    out.write_string("\n    {\n")
+    out.write_string("\n" + indent + "  {\n")
     out.write_string(
-      "      \"device\": \"" + json_escape(hop.device) + "\",\n",
+      indent + "    \"device\": \"" + json_escape(hop.device) + "\",\n",
     )
     out.write_string(
-      "      \"ingress_interface\": \"" +
+      indent + "    \"ingress_interface\": \"" +
       json_escape(hop.ingress_interface) + "\",\n",
     )
     out.write_string(
-      "      \"egress_interface\": \"" +
+      indent + "    \"egress_interface\": \"" +
       json_escape(hop.egress_interface) + "\",\n",
     )
     out.write_string(
-      "      \"nexthop\": \"" + json_escape(hop.nexthop) + "\",\n",
+      indent + "    \"nexthop\": \"" + json_escape(hop.nexthop) + "\",\n",
     )
     out.write_string(
-      "      \"verdict\": \"" + json_escape(hop.verdict) + "\",\n",
+      indent + "    \"verdict\": \"" + json_escape(hop.verdict) + "\",\n",
     )
     out.write_string(
-      "      \"steps\": " + json_string_array(hop.steps) + "\n    }",
+      indent + "    \"steps\": " + json_string_array(hop.steps) +
+      "\n" + indent + "  }",
     )
   }
   if result.hops.length() > 0 {
-    out.write_string("\n  ")
+    out.write_string("\n" + indent)
   }
-  out.write_string("]\n}\n")
+  out.write_string("]" + extra + "\n")
   out.to_string()
 }
-

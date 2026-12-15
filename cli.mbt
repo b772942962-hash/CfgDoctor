@@ -20,6 +20,7 @@ pub struct CliOptions {
   disable_specs : Array[String] // raw --disable values (ruleconfig.mbt)
   only_specs : Array[String] // raw --only values
   severity_specs : Array[String] // raw --severity rule=level values
+  return_path : Bool // path: also verify the reverse (reply) flow
 }
 
 ///|
@@ -73,6 +74,11 @@ pub fn usage_text() -> String {
   "                      ambiguous-start / unknown-nexthop /\n" +
   "                      ambiguous-nexthop (exit 0 only when\n" +
   "                      delivered). --proto/--dport/--json as reach.\n" +
+  "  --return            with path: also simulate the reply flow\n" +
+  "                      (to -> from, ephemeral destination port)\n" +
+  "                      and report one-way connectivity\n" +
+  "                      (return-<verdict>) and asymmetric paths;\n" +
+  "                      exit 0 only when both directions deliver\n" +
   "\n" +
   "Semantic diff:\n" +
   "  diff <old> <new>    compare two configs by effect, not lines:\n" +
@@ -103,6 +109,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   let disable_specs : Array[String] = []
   let only_specs : Array[String] = []
   let severity_specs : Array[String] = []
+  let mut return_path = false
   let mut i = 0
   while i < args.length() {
     let arg = args[i]
@@ -116,6 +123,8 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
       fix = true
     } else if arg == "--clean" {
       clean = true
+    } else if arg == "--return" {
+      return_path = true
     } else if arg == "-h" || arg == "--help" {
       help = true
     } else if arg == "--disable" || arg == "--only" ||
@@ -203,6 +212,9 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   } else if flows.length() > 0 {
     error = "--flow only works with the diff command"
   }
+  if return_path && command != "path" {
+    error = "--return only works with the path command"
+  }
   if command == "reach" || command == "path" {
     if command == "reach" && paths.length() != 1 {
       error = "reach needs exactly one config file"
@@ -256,6 +268,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     disable_specs,
     only_specs,
     severity_specs,
+    return_path,
   }
 }
 

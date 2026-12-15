@@ -122,3 +122,19 @@ test "parse_args: path validation" {
     ]).error != "",
   )
 }
+
+test "cli: --return only works with path" {
+  let ok = @CfgDoctor.parse_args([
+    "path", "r1.cfg", "r2.cfg", "--from", "192.168.1.50", "--to",
+    "192.168.3.50", "--return",
+  ])
+  assert_eq(ok.error, "")
+  assert_true(ok.return_path)
+  assert_true(
+    @CfgDoctor.parse_args([
+      "reach", "r1.cfg", "--from", "192.168.1.50", "--to",
+      "192.168.3.50", "--return",
+    ]).error != "",
+  )
+  assert_true(@CfgDoctor.parse_args(["r1.cfg", "--return"]).error != "")
+}

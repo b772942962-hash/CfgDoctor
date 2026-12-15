@@ -215,3 +215,133 @@ test "path: text and JSON renderers carry verdict and chain" {
   assert_true(json.contains("\"devices\": [\"R1\", \"R2\", \"R3\"]"))
   assert_true(json.contains("\"ingress_interface\": \"GigabitEthernet0/0\""))
 }
+
+test "path --return: symmetric chain delivers both ways" {
+  let both = @CfgDoctor.simulate_bidirectional_path(
+    path_devices(""), "192.168.1.50", "192.168.3.50", "tcp", 443,
+  )
+  assert_eq(both.verdict, "delivered")
+  assert_eq(both.forward.verdict, "delivered")
+  assert_eq(both.return_path.verdict, "delivered")
+  assert_true(both.symmetric)
+  assert_eq(both.return_path.devices[0], "R3")
+  assert_eq(both.return_path.devices[2], "R1")
+  // Reply destination port is ephemeral/unspecified, not 443.
+  assert_eq(both.return_path.dport, -1)
+}
+
+test "path --return: missing return route is one-way connectivity" {
+  // R2 loses its route back to the R1 LAN: forward still delivers
+  // (R2 knows 192.168.3.0/24), replies die on R2 with no-route.
+  let devices = path_devices("")
+  let r2_text =
+    "hostname R2\n" +
+    "interface GigabitEthernet0/0\n" +
+    " ip address 10.0.12.2 255.255.255.252\n no shutdown\n" +
+    "interface GigabitEthernet0/1\n" +
+    " ip address 10.0.23.1 255.255.255.252\n no shutdown\n" +
+    "ip route 192.168.3.0 255.255.255.0 10.0.23.2\n"
+  devices[1] = { name: "R2", cfg: @CfgDoctor.parse_config(r2_text) }
+  let both = @CfgDoctor.simulate_bidirectional_path(
+    devices, "192.168.1.50", "192.168.3.50", "tcp", 443,
+  )
+  assert_eq(both.forward.verdict, "delivered")
+  assert_eq(both.return_path.verdict, "no-route")
+  assert_eq(both.verdict, "return-no-route")
+  assert_true(!both.symmetric)
+}
+
+test "path --return: ACL on the return ingress blocks only replies" {
+  // TRANSIT-RET on R2's R3-facing interface: forward traffic enters
+  // R2 on GigabitEthernet0/0 and never sees it; replies enter on
+  // GigabitEthernet0/1 and are denied.
+  let devices = path_devices("")
+  let r2_text =
+    "hostname R2\n" +
+    "interface GigabitEthernet0/0\n" +
+    " ip address 10.0.12.2 255.255.255.252\n no shutdown\n" +
+    "interface GigabitEthernet0/1\n" +
+    " ip address 10.0.23.1 255.255.255.252\n" +
+    " ip access-group TRANSIT-RET in\n no shutdown\n" +
+    "access-list TRANSIT-RET deny ip any host 192.168.1.50\n" +
+    "access-list TRANSIT-RET permit ip any any\n" +
+    "ip route 192.168.3.0 255.255.255.0 10.0.23.2\n" +
+    "ip route 192.168.1.0 255.255.255.0 10.0.12.1\n"
+  devices[1] = { name: "R2", cfg: @CfgDoctor.parse_config(r2_text) }
+  let both = @CfgDoctor.simulate_bidirectional_path(
+    devices, "192.168.1.50", "192.168.3.50", "tcp", 443,
+  )
+  assert_eq(both.forward.verdict, "delivered")
+  assert_eq(both.verdict, "return-blocked-by-acl")
+}
+
+test "path --return: asymmetric return via a fourth device warns" {
+  // Forward R1 -> R2 -> R3; R3's default points at R4, which hands
+  // replies straight to R1. Both deliver, chains do not mirror.
+  let r1 =
+    "hostname R1\n" +
+    "interface GigabitEthernet0/0\n" +
+    " ip address 192.168.1.1 255.255.255.0\n no shutdown\n" +
+    "interface GigabitEthernet0/1\n" +
+    " ip address 10.0.12.1 255.255.255.252\n no shutdown\n" +
+    "interface GigabitEthernet0/2\n" +
+    " ip address 10.0.14.2 255.255.255.252\n no shutdown\n" +
+    "ip route 0.0.0.0 0.0.0.0 10.0.12.2\n"
+  let r3 =
+    "hostname R3\n" +
+    "interface GigabitEthernet0/0\n" +
+    " ip address 10.0.23.2 255.255.255.252\n no shutdown\n" +
+    "interface GigabitEthernet0/1\n" +
+    " ip address 192.168.3.1 255.255.255.0\n no shutdown\n" +
+    "interface GigabitEthernet0/2\n" +
+    " ip address 10.0.34.2 255.255.255.252\n no shutdown\n" +
+    "ip route 0.0.0.0 0.0.0.0 10.0.34.1\n"
+  let r4 =
+    "hostname R4\n" +
+    "interface GigabitEthernet0/0\n" +
+    " ip address 10.0.34.1 255.255.255.252\n no shutdown\n" +
+    "interface GigabitEthernet0/1\n" +
+    " ip address 10.0.14.1 255.255.255.252\n no shutdown\n" +
+    "ip route 192.168.1.0 255.255.255.0 10.0.14.2\n"
+  let devices = path_devices("")
+  devices[0] = { name: "R1", cfg: @CfgDoctor.parse_config(r1) }
+  devices[2] = { name: "R3", cfg: @CfgDoctor.parse_config(r3) }
+  devices.push({ name: "R4", cfg: @CfgDoctor.parse_config(r4) })
+  let both = @CfgDoctor.simulate_bidirectional_path(
+    devices, "192.168.1.50", "192.168.3.50", "ip", -1,
+  )
+  assert_eq(both.verdict, "delivered")
+  assert_true(!both.symmetric)
+  assert_eq(both.return_path.devices[1], "R4")
+  let mut warned = false
+  for step in both.steps {
+    if step.has_prefix("warning: asymmetric path") {
+      warned = true
+    }
+  }
+  assert_true(warned)
+}
+
+test "path --return: forward failure keeps the forward verdict" {
+  let both = @CfgDoctor.simulate_bidirectional_path(
+    path_devices(""), "10.9.9.50", "192.168.3.50", "ip", -1,
+  )
+  assert_eq(both.forward.verdict, "no-ingress")
+  assert_eq(both.verdict, "no-ingress")
+}
+
+test "path --return: renderers carry combined verdict and return trace" {
+  let both = @CfgDoctor.simulate_bidirectional_path(
+    path_devices(""), "192.168.1.50", "192.168.3.50", "tcp", 443,
+  )
+  let text = @CfgDoctor.render_bidirectional_path_text(both)
+  assert_true(text.has_prefix("CfgDoctor path (bidirectional): delivered"))
+  assert_true(text.contains("  forward: delivered"))
+  assert_true(text.contains("  return: delivered"))
+  let json = @CfgDoctor.render_bidirectional_path_json(both)
+  assert_true(json.contains("\"verdict\": \"delivered\""))
+  assert_true(json.contains("\"forward_verdict\": \"delivered\""))
+  assert_true(json.contains("\"symmetric\": true"))
+  assert_true(json.contains("\"return\": {"))
+  assert_true(json.contains("\"devices\": [\"R3\", \"R2\", \"R1\"]"))
+}

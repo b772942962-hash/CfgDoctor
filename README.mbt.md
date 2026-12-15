@@ -135,6 +135,20 @@ on-link under its own mask is flagged as a mask-mismatch warning,
 since return traffic would break even though forward traffic
 passes. Exit code is 0 only when `delivered`.
 
+Add `--return` to also verify the reply flow (`--to` back to
+`--from`, same protocol, destination port unspecified because it
+is the sender's ephemeral port — port-pinned ACL entries therefore
+do not match the reply, exactly as a lone `permit tcp any any
+eq 443` really would block it without a reflexive/established
+mechanism, which is not modelled). One-way delivery — request
+arrives, reply dies — is reported as `return-<verdict>` (e.g.
+`return-no-route`, `return-blocked-by-acl`) and exits 1; both
+directions delivering via different device chains is delivered
+but flagged as an asymmetric-path warning (stateful middleboxes
+on only one direction will drop the flow), with `symmetric` in
+the JSON. The JSON keeps the forward trace at top level and nests
+the full return trace under `return`.
+
 ## Semantic diff (`diff`)
 
 A text diff shows which lines moved; `diff` shows what the change
@@ -393,6 +407,7 @@ let table  = @CfgDoctor.build_routing_table(cfg)
 let route  = @CfgDoctor.lookup_route(table, @CfgDoctor.parse_ipv4("8.8.8.8"))
 let flow   = @CfgDoctor.simulate_reach(cfg, "192.168.1.50", "198.51.100.10", "tcp", 443)
 let path   = @CfgDoctor.simulate_path(devices, "192.168.1.50", "192.168.3.50", "tcp", 443) // devices: Array[DeviceCfg]
+let both   = @CfgDoctor.simulate_bidirectional_path(devices, "192.168.1.50", "192.168.3.50", "tcp", 443) // + return flow
 let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
 let (gate, err) = @CfgDoctor.parse_rule_config(["acl-unbound"], [], ["missing-hostname=error"])
 let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad specs
@@ -411,7 +426,8 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
 - `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
   egress ACL, explainable trace (text/JSON)
 - `path.mbt` — multi-device path simulation: next-hop-ownership
-  handoffs, transit ACLs, loop/ambiguity verdicts (text/JSON)
+  handoffs, transit ACLs, loop/ambiguity verdicts, bidirectional
+  (`--return`) one-way/asymmetry detection (text/JSON)
 - `diff.mbt` — semantic diff: structure, RIB delta, issue delta,
   probe-flow impact (gained/lost/path-changed), regression gate
 - `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
@@ -438,8 +454,7 @@ characters, CRLF input and very long lines.
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-deeper OSPF/BGP checks (neighbour reachability, area consistency),
-return-path (reverse-flow) verification for `path`.
+deeper OSPF/BGP checks (neighbour reachability, area consistency).
 
 ## License
 
