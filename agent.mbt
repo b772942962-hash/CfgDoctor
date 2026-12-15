@@ -55,7 +55,9 @@ pub fn obligation_requires(rule : String) -> String {
     rule == "route-nexthop-loop" {
     "topology / dynamic-routing state beyond this single config"
   } else if rule == "bgp-neighbor-no-remote-as" ||
-    rule == "bgp-invalid-local-as" || rule == "bgp-neighbor-is-local" {
+    rule == "bgp-invalid-local-as" || rule == "bgp-neighbor-is-local" ||
+    rule == "bgp-neighbor-unreachable" ||
+    rule == "bgp-ebgp-not-connected" {
     "the intended AS numbering / peering plan"
   } else if rule == "ospf-missing-router-id" ||
     rule == "ospf-duplicate-router-id" ||

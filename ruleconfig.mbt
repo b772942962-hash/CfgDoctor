@@ -42,8 +42,10 @@ pub fn all_rule_names() -> Array[String] {
     "acl-shadowed-entry", "acl-unbound", "duplicate-vlan", "vlan-interface-undefined",
     "missing-description", "missing-hostname", "ospf-missing-router-id", "ospf-invalid-router-id",
     "ospf-duplicate-router-id", "ospf-invalid-wildcard", "ospf-network-no-interface",
+    "ospf-network-shutdown-only",
     "bgp-invalid-local-as", "bgp-invalid-neighbor", "bgp-neighbor-no-remote-as",
-    "bgp-neighbor-is-local", "bgp-ibgp-no-update-source", "bgp-network-not-in-table",
+    "bgp-neighbor-is-local", "bgp-neighbor-unreachable", "bgp-ebgp-not-connected",
+    "bgp-ibgp-no-update-source", "bgp-network-not-in-table",
   ]
 }
 

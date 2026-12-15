@@ -187,3 +187,79 @@ test "bgp checks: remote-as, local neighbor, ibgp source, network" {
   assert_false(ok.contains("bgp-ibgp-no-update-source"))
   assert_false(ok.contains("bgp-network-not-in-table"))
 }
+
+test "ospf network matching only a shutdown interface is its own warning" {
+  let names = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 10.0.0.1 255.255.255.0\n shutdown\n" +
+    "router ospf 1\n router-id 1.1.1.1\n network 10.0.0.0 0.0.0.255 area 0\n",
+  )
+  assert_true(names.contains("ospf-network-shutdown-only"))
+  assert_false(names.contains("ospf-network-no-interface"))
+  let up = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 10.0.0.1 255.255.255.0\n no shutdown\n" +
+    "router ospf 1\n router-id 1.1.1.1\n network 10.0.0.0 0.0.0.255 area 0\n",
+  )
+  assert_false(up.contains("ospf-network-shutdown-only"))
+}
+
+test "bgp neighbor with no route at all can never establish" {
+  let names = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n no shutdown\n" +
+    "router bgp 65001\n neighbor 203.0.113.1 remote-as 65002\n",
+  )
+  assert_true(names.contains("bgp-neighbor-unreachable"))
+  // Directly connected eBGP peer: no reachability complaint.
+  let ok = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n no shutdown\n" +
+    "router bgp 65001\n neighbor 192.168.1.2 remote-as 65002\n",
+  )
+  assert_false(ok.contains("bgp-neighbor-unreachable"))
+  assert_false(ok.contains("bgp-ebgp-not-connected"))
+  // Peer on a shutdown interface's subnet: connected route is not
+  // installed, so this is unreachable, not merely down.
+  let down = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n shutdown\n" +
+    "router bgp 65001\n neighbor 192.168.1.2 remote-as 65002\n",
+  )
+  assert_true(down.contains("bgp-neighbor-unreachable"))
+}
+
+test "bgp neighbor reachability stays silent when OSPF could carry it" {
+  // iBGP loopback peers are normally reached via the IGP; with an
+  // OSPF process present the single config cannot prove the peer
+  // unreachable, so the checker must not guess.
+  let names = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n no shutdown\n" +
+    "router ospf 1\n router-id 1.1.1.1\n network 192.168.1.0 0.0.0.255 area 0\n" +
+    "router bgp 65001\n neighbor 2.2.2.2 remote-as 65001\n" +
+    " neighbor 2.2.2.2 update-source Loopback0\n",
+  )
+  assert_false(names.contains("bgp-neighbor-unreachable"))
+}
+
+test "ebgp peer reached only via static/default warns about multihop" {
+  let names = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n no shutdown\n" +
+    "ip route 0.0.0.0 0.0.0.0 192.168.1.254\n" +
+    "router bgp 65001\n neighbor 203.0.113.1 remote-as 65002\n",
+  )
+  assert_true(names.contains("bgp-ebgp-not-connected"))
+  assert_false(names.contains("bgp-neighbor-unreachable"))
+  // iBGP via a static route is a normal design: no warning.
+  let ibgp = rules_of(
+    "hostname R1\n" +
+    "interface Gi0/0\n description x\n ip address 192.168.1.1 255.255.255.0\n no shutdown\n" +
+    "ip route 2.2.2.2 255.255.255.255 192.168.1.254\n" +
+    "router bgp 65001\n neighbor 2.2.2.2 remote-as 65001\n" +
+    " neighbor 2.2.2.2 update-source Loopback0\n",
+  )
+  assert_false(ibgp.contains("bgp-ebgp-not-connected"))
+  assert_false(ibgp.contains("bgp-neighbor-unreachable"))
+}

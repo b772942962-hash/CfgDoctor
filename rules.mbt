@@ -380,14 +380,31 @@ fn check_ospf(cfg : Config, issues : Array[Issue]) -> Unit {
       }
       let network = parse_ipv4(net.network)
       let mut matched = false
+      let mut matched_up = false
       for iface in cfg.interfaces {
         if iface.ip != "" {
           let ip = parse_ipv4(iface.ip)
           if ip >= 0L && (ip & (4294967295L - wildcard)) ==
             (network & (4294967295L - wildcard)) {
             matched = true
+            if !iface.shutdown {
+              matched_up = true
+            }
           }
         }
+      }
+      if matched && !matched_up {
+        // The statement is aimed at a real interface, but that
+        // interface is shutdown: OSPF cannot form an adjacency on
+        // a down link, and the cause (shutdown) differs from a
+        // mistyped network statement, so report it separately.
+        issues.push({
+          rule: "ospf-network-shutdown-only",
+          severity: "warning",
+          line: net.line,
+          message: "ospf network \{net.network} \{net.wildcard} area \{net.area} matches only shutdown interface(s); no adjacency can form until one is brought up",
+          fix: "no shutdown  (on the matched interface, or remove the network statement)",
+        })
       }
       if !matched {
         issues.push({
@@ -480,6 +497,40 @@ fn check_bgp(cfg : Config, issues : Array[Issue]) -> Unit {
             fix: "neighbor <peer-ip> remote-as \{n.remote_as}",
           })
         }
+      }
+      // Neighbour reachability against the installed RIB
+      // (connected + static). No route at all means the TCP
+      // session to the peer can never start — unless an IGP in
+      // this same config could carry the peer address (the usual
+      // iBGP-loopback-via-OSPF design), in which case the single
+      // config does not determine reachability and we stay silent
+      // rather than guess. An eBGP peer reached only via a static
+      // route (default included) is not directly connected, so
+      // the session needs ebgp-multihop (not parsed/modelled) or
+      // it will not establish at TTL 1.
+      let table = build_routing_table(cfg)
+      match lookup_route(table, parse_ipv4(n.ip)) {
+        None =>
+          if cfg.ospf.length() == 0 {
+            issues.push({
+              rule: "bgp-neighbor-unreachable",
+              severity: "error",
+              line: n.line,
+              message: "bgp neighbor \{n.ip} has no route in the routing table (no connected subnet or static route covers it, and no OSPF process could carry it); the session can never establish",
+              fix: "ip route <peer-subnet> <mask> <next-hop>  (or fix the neighbor address / bring up the peering interface)",
+            })
+          }
+        Some(entry) =>
+          if entry.kind == "static" && bgp.local_as > 0 &&
+            n.remote_as != bgp.local_as {
+            issues.push({
+              rule: "bgp-ebgp-not-connected",
+              severity: "warning",
+              line: n.line,
+              message: "eBGP neighbor \{n.ip} (AS \{n.remote_as}) is reached via \{describe_route(entry)}, not a directly connected subnet; without ebgp-multihop the session will not establish",
+              fix: "neighbor \{n.ip} ebgp-multihop <ttl>  (if multihop peering is intended)",
+            })
+          }
       }
       // iBGP without update-source: session source follows egress
       // interface and drops when routing changes.

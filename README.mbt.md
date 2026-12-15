@@ -250,7 +250,7 @@ fixing an already-fixed config returns it unchanged.
 
 ## Rule configuration (`--disable` / `--only` / `--severity`)
 
-Teams gate CI on different subsets of the 25 rules, so the rule
+Teams gate CI on different subsets of the 28 rules, so the rule
 set is configurable — uniformly across diagnosis, batch mode,
 `--json`, `--agent`, `--fix` and `diff`:
 
@@ -333,10 +333,13 @@ A non-zero exit code fails the job when error-severity issues exist.
 | `ospf-duplicate-router-id` | error | Two OSPF processes share one router-id |
 | `ospf-invalid-wildcard` | error | OSPF network wildcard mask is malformed (subnet mask pasted by mistake) |
 | `ospf-network-no-interface` | warning | OSPF network statement matches no interface; no adjacency will form |
+| `ospf-network-shutdown-only` | warning | OSPF network statement matches only shutdown interface(s); no adjacency until one is brought up |
 | `bgp-invalid-local-as` | error | `router bgp` with an invalid local AS |
 | `bgp-invalid-neighbor` | error | BGP neighbor address is not valid IPv4 |
 | `bgp-neighbor-no-remote-as` | error | BGP neighbor without remote-as can never establish |
 | `bgp-neighbor-is-local` | error | BGP neighbor address is a local interface address |
+| `bgp-neighbor-unreachable` | error | No connected/static route covers the BGP neighbor (and no OSPF process could carry it); the session can never establish |
+| `bgp-ebgp-not-connected` | warning | eBGP neighbor reached only via a static/default route, not a connected subnet; needs `ebgp-multihop` |
 | `bgp-ibgp-no-update-source` | warning | iBGP peer without update-source may flap |
 | `bgp-network-not-in-table` | warning | Advertised BGP network matches no connected subnet/static route |
 
@@ -387,7 +390,14 @@ instead of guessing.
   across the supplied devices, handing off by next-hop address
   ownership; devices not supplied are outside the model
   (`unknown-nexthop`), and NAT/policy routing/dynamic-route state
-  remain unmodelled on every hop.
+  remain unmodelled on every hop. The same boundary applies to
+  `bgp-neighbor-unreachable`: it only fires when no connected or
+  static route covers the peer *and* the config has no OSPF
+  process that could carry the peer address (the usual
+  iBGP-loopback-via-IGP design); with OSPF present the checker
+  stays silent rather than guess at IGP state, and
+  `ebgp-multihop` is not parsed, so `bgp-ebgp-not-connected` is a
+  warning naming that escape hatch.
 - **Warnings are audit heuristics, not errors.** Missing
   hostname/description, unbound ACL, iBGP without update-source and
   similar warnings flag configurations that work but are hard to
@@ -421,7 +431,7 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
 - `text.mbt` — tokenizing / parsing / JSON-escaping helpers
 - `ip.mbt` — IPv4 and subnet-mask arithmetic
 - `parse.mbt` — IOS-style config parser (hostname / interface / vlan / route / ACL / OSPF / BGP)
-- `rules.mbt` — the 25 checks listed above
+- `rules.mbt` — the 28 checks listed above
 - `routing.mbt` — routing-table construction + longest-prefix match
 - `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
   egress ACL, explainable trace (text/JSON)
@@ -454,7 +464,9 @@ characters, CRLF input and very long lines.
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-deeper OSPF/BGP checks (neighbour reachability, area consistency).
+OSPF area consistency across devices (needs multi-config rule
+checking; single-config overlap is a legitimate most-specific-match
+pattern, so it is deliberately not flagged).
 
 ## License
 
