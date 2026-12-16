@@ -11,7 +11,7 @@ fn sample_issues() -> Array[@CfgDoctor.Issue] {
 
 ///|
 test "rule config: catalog covers every emitted rule, bogus rejected" {
-  assert_eq(@CfgDoctor.all_rule_names().length(), 28)
+  assert_eq(@CfgDoctor.all_rule_names().length(), 35)
   for name in @CfgDoctor.all_rule_names() {
     assert_true(@CfgDoctor.is_known_rule(name))
     let (_, err) = @CfgDoctor.parse_rule_config([name], [], [])

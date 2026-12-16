@@ -10,7 +10,7 @@ pub struct CliOptions {
   clean : Bool // diagnose the built-in clean sample instead
   help : Bool
   error : String // non-empty when the arguments are invalid
-  command : String // "" = diagnose, "reach"/"path"/"diff" subcommands
+  command : String // "" = diagnose, "reach"/"path"/"diff"/"topology"
   from_ip : String // reach: source address
   to_ip : String // reach: destination address
   proto : String // reach: ip | tcp | udp | icmp
@@ -32,6 +32,7 @@ pub fn usage_text() -> String {
   "  cfgdoctor reach <config-file> --from <ip> --to <ip> [options]\n" +
   "  cfgdoctor path <config-file>... --from <ip> --to <ip> [options]\n" +
   "  cfgdoctor diff <old-file> <new-file> [options]\n" +
+  "  cfgdoctor topology <config-file> <config-file>... [options]\n" +
   "\n" +
   "Arguments:\n" +
   "  config-file-or-dir   IOS-style config file(s) to diagnose;\n" +
@@ -88,7 +89,18 @@ pub fn usage_text() -> String {
   "                      --flow is given). Exit 1 on regression:\n" +
   "                      a new error issue or a lost flow.\n" +
   "  --flow <spec>       probe flow src>dst[/proto[/dport]],\n" +
-  "                      repeatable, e.g. --flow 192.168.1.50>8.8.8.8/tcp/443\n"
+  "                      repeatable, e.g. --flow 192.168.1.50>8.8.8.8/tcp/443\n" +
+  "\n" +
+  "Cross-device topology consistency:\n" +
+  "  topology <cfg> <cfg>...\n" +
+  "                      compare the supplied devices against each\n" +
+  "                      other: duplicate hostname/address/OSPF\n" +
+  "                      router-id, subnet-mask and OSPF-area\n" +
+  "                      agreement on shared links, BGP remote-as\n" +
+  "                      and reciprocal-neighbour symmetry. Exit 1\n" +
+  "                      on any error-severity finding. Rule options\n" +
+  "                      (--disable/--only/--severity) and --json\n" +
+  "                      apply as in diagnosis.\n"
 }
 
 ///|
@@ -113,7 +125,8 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   let mut i = 0
   while i < args.length() {
     let arg = args[i]
-    if i == 0 && (arg == "reach" || arg == "path" || arg == "diff") {
+    if i == 0 && (arg == "reach" || arg == "path" || arg == "diff" ||
+      arg == "topology") {
       command = arg
     } else if arg == "--json" {
       json = true
@@ -212,6 +225,15 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   } else if flows.length() > 0 {
     error = "--flow only works with the diff command"
   }
+  if command == "topology" {
+    if paths.length() < 2 {
+      error = "topology needs at least two config files to compare"
+    } else if fix || clean || agent {
+      error = "topology cannot be combined with --fix/--clean/--agent"
+    } else if from_ip != "" || to_ip != "" {
+      error = "topology compares whole configs, not --from/--to flows"
+    }
+  }
   if return_path && command != "path" {
     error = "--return only works with the path command"
   }
@@ -230,7 +252,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     } else if fix || clean || agent {
       error = command + " cannot be combined with --fix/--clean/--agent"
     }
-  } else if from_ip != "" || to_ip != "" {
+  } else if command != "topology" && (from_ip != "" || to_ip != "") {
     error = "--from/--to only work with the reach/path commands"
   }
   // Rule configuration is validated here so a typo'd rule name

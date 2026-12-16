@@ -119,6 +119,22 @@ fn main {
     // 0 = delivered, 1 = blocked / unroutable / ambiguous / loop.
     @env.exit(if result.verdict == "delivered" { 0 } else { 1 })
   }
+  if opts.command == "topology" {
+    let devices : Array[@CfgDoctor.DeviceCfg] = []
+    for path in opts.paths {
+      let cfg = @CfgDoctor.parse_config(read_or_exit(path))
+      let name = if cfg.hostname != "" { cfg.hostname } else { path }
+      devices.push({ name, cfg })
+    }
+    let findings = @CfgDoctor.check_topology_with(devices, rule_cfg)
+    if opts.json {
+      println(@CfgDoctor.render_topology_json(devices, findings))
+    } else {
+      println(@CfgDoctor.render_topology_text(devices, findings))
+    }
+    // 1 = error-severity cross-device finding, 0 = consistent.
+    @env.exit(@CfgDoctor.topology_exit_code(findings))
+  }
   if opts.command == "diff" {
     let old_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[0]))
     let new_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[1]))

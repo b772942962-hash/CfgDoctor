@@ -46,6 +46,11 @@ pub fn all_rule_names() -> Array[String] {
     "bgp-invalid-local-as", "bgp-invalid-neighbor", "bgp-neighbor-no-remote-as",
     "bgp-neighbor-is-local", "bgp-neighbor-unreachable", "bgp-ebgp-not-connected",
     "bgp-ibgp-no-update-source", "bgp-network-not-in-table",
+    // Cross-device rules (topology.mbt), gated the same way.
+    "topology-duplicate-hostname", "topology-duplicate-ip",
+    "topology-duplicate-ospf-router-id", "topology-subnet-mask-mismatch",
+    "topology-ospf-area-mismatch", "topology-bgp-remote-as-mismatch",
+    "topology-bgp-neighbor-not-reciprocated",
   ]
 }
 
