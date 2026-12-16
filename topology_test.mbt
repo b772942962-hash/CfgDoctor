@@ -219,3 +219,23 @@ test "parse_args: topology command validation" {
     ]).error != "",
   )
 }
+
+test "topology: link findings are deduplicated per segment, not per interface pair" {
+  let mut r1 = "hostname R1\n"
+  let mut r2 = "hostname R2\n"
+  for i = 1; i <= 20; i = i + 1 {
+    r1 = r1 + "interface Gi0/" + i.to_string() +
+      "\n description x\n ip address 10.0.0." + i.to_string() +
+      " 255.255.255.0\n no shutdown\n"
+    r2 = r2 + "interface Gi0/" + i.to_string() +
+      "\n description x\n ip address 10.0.0." + (100 + i).to_string() +
+      " 255.255.255.128\n no shutdown\n"
+  }
+  let devices : Array[@CfgDoctor.DeviceCfg] = [
+    { name: "R1", cfg: @CfgDoctor.parse_config(r1) },
+    { name: "R2", cfg: @CfgDoctor.parse_config(r2) },
+  ]
+  let findings = @CfgDoctor.check_topology(devices)
+  assert_eq(findings.length(), 1)
+  assert_eq(findings[0].issue.rule, "topology-subnet-mask-mismatch")
+}

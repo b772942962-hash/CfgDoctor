@@ -237,6 +237,11 @@ fn check_topology_links(
   devices : Array[DeviceCfg],
   out : Array[TopologyIssue],
 ) -> Unit {
+  // One finding per (device pair, link, rule): with n interfaces
+  // per device on one mismatched segment, per-interface-pair
+  // reporting is O(n^2) findings carrying no extra information
+  // (the same quadratic blow-up duplicate-ip once had).
+  let reported : Array[String] = []
   for i = 0; i < devices.length(); i = i + 1 {
     for j = i + 1; j < devices.length(); j = j + 1 {
       let a_dev = devices[i]
@@ -260,7 +265,13 @@ fn check_topology_links(
           if !a_sees_b && !b_sees_a {
             continue
           }
-          if a_mask != b_mask {
+          let wider_mask = if a_mask < b_mask { a_mask } else { b_mask }
+          let link_key = "\{i}|\{j}|" +
+            format_ipv4(a_ip & wider_mask) + "/" +
+            prefix_len(wider_mask).to_string()
+          if a_mask != b_mask &&
+            !reported.contains(link_key + "|mask") {
+            reported.push(link_key + "|mask")
             let asymmetry = if a_sees_b && b_sees_a {
               "both sides see each other on-link, but the subnet boundary (broadcast, connected route) differs"
             } else if a_sees_b {
@@ -278,7 +289,9 @@ fn check_topology_links(
           }
           let a_area = ospf_area_for(a_dev.cfg, a)
           let b_area = ospf_area_for(b_dev.cfg, b)
-          if a_area != "" && b_area != "" && a_area != b_area {
+          if a_area != "" && b_area != "" && a_area != b_area &&
+            !reported.contains(link_key + "|area|" + a_area + "|" + b_area) {
+            reported.push(link_key + "|area|" + a_area + "|" + b_area)
             out.push(topology_issue(
               a_dev.name, "topology-ospf-area-mismatch", "error", a.ip_line,
               "shared link \{a_dev.name} \{a.name} (\{a.ip}) runs OSPF area \{a_area} but \{b_dev.name} \{b.name} (\{b.ip}) runs area \{b_area}; no adjacency will form on this link",
