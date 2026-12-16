@@ -28,6 +28,7 @@ moon run cmd/main --target native -- path examples/path-r1.cfg examples/path-r2.
 moon run cmd/main --target native -- --agent examples/broken.cfg
 moon run cmd/main --target native -- --disable missing-description --severity missing-hostname=error examples/broken.cfg
 moon run cmd/main --target native -- diff examples/diff-before.cfg examples/diff-after.cfg
+moon run cmd/main --target native -- topology examples/topology-r1.cfg examples/topology-r2.cfg
 moon run cmd/main --target native -- a.cfg b.cfg        # batch-check files
 moon run cmd/main --target native -- --help
 moon run cmd/main                                    # built-in broken sample
@@ -49,7 +50,8 @@ Example inputs live in `examples/` (`broken.cfg`, `clean.cfg`,
 `routing.cfg` with OSPF/BGP problems, and `reachability.cfg` for the
 forwarding simulation below, `path-r1.cfg`/`path-r2.cfg`/`path-r3.cfg`
 for the multi-device path simulation, and
-`diff-before.cfg`/`diff-after.cfg` for semantic diff). Passing several files or a
+`diff-before.cfg`/`diff-after.cfg` for semantic diff, and
+`topology-r1.cfg`/`topology-r2.cfg` for cross-device consistency). Passing several files or a
 directory batch-checks them all and prints a per-file report plus a
 summary; `--json` then emits `[{"file": ..., "issues": [...]}, ...]`.
 
@@ -148,6 +150,41 @@ but flagged as an asymmetric-path warning (stateful middleboxes
 on only one direction will drop the flow), with `symmetric` in
 the JSON. The JSON keeps the forward trace at top level and nests
 the full return trace under `return`.
+
+## Cross-device topology consistency (`topology`)
+
+Single-file diagnosis cannot see disagreements *between* devices:
+each of `examples/topology-r1.cfg` and `examples/topology-r2.cfg`
+diagnoses clean alone, yet together they cannot form an OSPF
+adjacency. `topology` compares every supplied config against the
+others:
+
+```bash
+cfgdoctor topology examples/topology-r1.cfg examples/topology-r2.cfg
+cfgdoctor topology r1.cfg r2.cfg r3.cfg --json   # cfgdoctor.topology/v1
+```
+
+```
+CfgDoctor topology found 2 cross-device issue(s) across 2 device(s):
+
+[R1 line 4] error (topology-ospf-area-mismatch): shared link R1 GigabitEthernet0/0 (10.0.0.1) runs OSPF area 0.0.0.0 but R2 GigabitEthernet0/0 (10.0.0.2) runs area 0.0.0.1; no adjacency will form on this link
+  fix: align the area on both ends: network <link-subnet> <wildcard> area <agreed-area>
+...
+```
+
+Checks: duplicate hostname / interface address / OSPF router-id
+across devices; subnet-mask agreement on shared links (including
+the asymmetric case where only one side sees the other on-link, so
+return traffic is routed elsewhere); OSPF area agreement on shared
+links (area decided by the most specific matching `network`
+statement, `0` and `0.0.0.0` are the same area); and BGP neighbour
+symmetry — `remote-as` must match the peer's own local AS, and the
+peer must point back. A BGP neighbour owned by no supplied device
+(an ISP peer) is outside the model and is not judged, and a missing
+reciprocal statement is a warning because dynamic listen ranges are
+not parsed. Rule options (`--disable`/`--only`/`--severity`) gate
+topology findings exactly as in diagnosis. Exit code is 1 on any
+error-severity finding, 0 when the supplied devices agree.
 
 ## Semantic diff (`diff`)
 
@@ -250,7 +287,7 @@ fixing an already-fixed config returns it unchanged.
 
 ## Rule configuration (`--disable` / `--only` / `--severity`)
 
-Teams gate CI on different subsets of the 28 rules, so the rule
+Teams gate CI on different subsets of the 35 rules, so the rule
 set is configurable — uniformly across diagnosis, batch mode,
 `--json`, `--agent`, `--fix` and `diff`:
 
@@ -282,7 +319,7 @@ forwarding, not rules, and accepting them would be a silent no-op.
 | Code | Meaning |
 |---|---|
 | 0 | No error-severity issues (warnings alone do not fail) |
-| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff` found a regression (new error or lost flow) |
+| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff` found a regression (new error or lost flow); `topology` found an error-severity cross-device issue |
 | 2 | Usage error or unreadable input file |
 
 ## CI integration
@@ -342,6 +379,13 @@ A non-zero exit code fails the job when error-severity issues exist.
 | `bgp-ebgp-not-connected` | warning | eBGP neighbor reached only via a static/default route, not a connected subnet; needs `ebgp-multihop` |
 | `bgp-ibgp-no-update-source` | warning | iBGP peer without update-source may flap |
 | `bgp-network-not-in-table` | warning | Advertised BGP network matches no connected subnet/static route |
+| `topology-duplicate-hostname` | warning | Two supplied devices share one hostname (`topology` only) |
+| `topology-duplicate-ip` | error | Same address configured on interfaces of two devices (`topology` only) |
+| `topology-duplicate-ospf-router-id` | error | Two devices share one OSPF router-id (`topology` only) |
+| `topology-subnet-mask-mismatch` | warning | Shared-link ends disagree on the subnet mask (`topology` only) |
+| `topology-ospf-area-mismatch` | error | Shared-link ends run different OSPF areas; no adjacency (`topology` only) |
+| `topology-bgp-remote-as-mismatch` | error | `remote-as` contradicts the peer device's local AS (`topology` only) |
+| `topology-bgp-neighbor-not-reciprocated` | warning/error | Peer has no reciprocal neighbour statement (warning), or no BGP at all (error) (`topology` only) |
 
 ## Assumptions: when each verdict holds
 
@@ -398,6 +442,16 @@ instead of guessing.
   stays silent rather than guess at IGP state, and
   `ebgp-multihop` is not parsed, so `bgp-ebgp-not-connected` is a
   warning naming that escape hatch.
+- **`topology` treats the supplied files as one topology.** Two
+  interfaces count as sharing a link when at least one side
+  considers the other on-link, so configs from separate sites that
+  reuse a private subnet must not be mixed into one run. An
+  interface's OSPF area is read from its most specific matching
+  `network` statement; equally specific statements naming different
+  areas are not determined by the config alone and are left
+  unjudged. Shutdown interfaces are skipped for link agreement
+  (the down link is already reported per-device), and BGP
+  neighbours outside the supplied set are never judged.
 - **Warnings are audit heuristics, not errors.** Missing
   hostname/description, unbound ACL, iBGP without update-source and
   similar warnings flag configurations that work but are hard to
@@ -418,6 +472,7 @@ let route  = @CfgDoctor.lookup_route(table, @CfgDoctor.parse_ipv4("8.8.8.8"))
 let flow   = @CfgDoctor.simulate_reach(cfg, "192.168.1.50", "198.51.100.10", "tcp", 443)
 let path   = @CfgDoctor.simulate_path(devices, "192.168.1.50", "192.168.3.50", "tcp", 443) // devices: Array[DeviceCfg]
 let both   = @CfgDoctor.simulate_bidirectional_path(devices, "192.168.1.50", "192.168.3.50", "tcp", 443) // + return flow
+let topo   = @CfgDoctor.check_topology(devices)  // cross-device consistency findings
 let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
 let (gate, err) = @CfgDoctor.parse_rule_config(["acl-unbound"], [], ["missing-hostname=error"])
 let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad specs
@@ -431,7 +486,9 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
 - `text.mbt` — tokenizing / parsing / JSON-escaping helpers
 - `ip.mbt` — IPv4 and subnet-mask arithmetic
 - `parse.mbt` — IOS-style config parser (hostname / interface / vlan / route / ACL / OSPF / BGP)
-- `rules.mbt` — the 28 checks listed above
+- `rules.mbt` — the 28 single-device checks listed above
+- `topology.mbt` — cross-device consistency: duplicate identity,
+  shared-link mask/OSPF-area agreement, BGP neighbour symmetry
 - `routing.mbt` — routing-table construction + longest-prefix match
 - `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
   egress ACL, explainable trace (text/JSON)
@@ -464,9 +521,9 @@ characters, CRLF input and very long lines.
 ## Roadmap
 
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-OSPF area consistency across devices (needs multi-config rule
-checking; single-config overlap is a legitimate most-specific-match
-pattern, so it is deliberately not flagged).
+demo materials for the December review (a scripted walkthrough of
+diagnose -> reach/path -> diff -> topology -> agent repair loop on
+the bundled examples).
 
 ## License
 
