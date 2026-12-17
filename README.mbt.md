@@ -18,6 +18,7 @@ are safe to automate.
 Requires the [MoonBit toolchain](https://www.moonbitlang.com/download).
 
 ```bash
+sh examples/demo.sh                                  # scripted self-verifying walkthrough (see DEMO.md)
 moon test                                            # run the test suite
 moon run cmd/main --target native -- examples/broken.cfg   # diagnose a file
 moon run cmd/main --target native -- --json examples/broken.cfg
@@ -520,10 +521,13 @@ characters, CRLF input and very long lines.
 
 ## Roadmap
 
-Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues):
-demo materials for the December review (a scripted walkthrough of
-diagnose -> reach/path -> diff -> topology -> agent repair loop on
-the bundled examples).
+Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues).
+The December-review demo is `examples/demo.sh` (scripted,
+self-verifying walkthrough of diagnose -> reach/path -> diff ->
+topology -> agent repair loop on the bundled examples; narration in
+[DEMO.md](DEMO.md)). Next candidates: a larger real-world-style
+example topology, and reach/path over OSPF/BGP-learned routes
+instead of connected+static only.
 
 ## License
 
