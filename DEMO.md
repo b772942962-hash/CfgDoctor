@@ -1,0 +1,91 @@
+# CfgDoctor 演示走查（约 5 分钟）
+
+一键运行全部步骤（每步自动校验退出码与关键结论，结论变了脚本会报错，
+不会演示过期行为）：
+
+```bash
+sh examples/demo.sh
+```
+
+下面是逐步讲稿：每步先说「这一步证明什么」，再跑命令。所有示例都在
+`examples/` 下，不需要准备额外文件。命令里的 `cfgdoctor` 可替换为
+`moon run cmd/main --target native --`。
+
+## 1. 诊断：不是只报对错，每条问题带行号和修复（1 分钟）
+
+```bash
+cfgdoctor examples/broken.cfg   # exit 1，7 个问题
+cfgdoctor examples/clean.cfg    # exit 0
+```
+
+讲：接口 shutdown 却配了地址、重复 IP、下一跳不可达、ACL 条目被前面的
+deny 遮蔽……每条都指到具体行并给出可粘贴的修复。注意下一跳检查是递归
+解析的：合法的递归静态路由（下一跳靠另一条静态路由到达）不会误报，
+只有死胡同和成环才报——这是初审反馈后专门修的。
+
+## 2. 可达性模拟：回答「这个包到底通不通、死在哪」（1 分钟）
+
+```bash
+cfgdoctor reach examples/reachability.cfg --from 192.168.1.50 --to 198.51.100.10 --proto tcp --dport 443  # reachable
+cfgdoctor reach examples/reachability.cfg --from 192.168.1.50 --to 198.51.100.66 --proto tcp --dport 443  # blocked-by-acl
+cfgdoctor reach examples/reachability.cfg --from 192.168.1.50 --to 8.8.8.8                                  # no-route
+```
+
+讲：它真的建路由表（shutdown 接口不装表）、做最长前缀匹配、递归解析
+下一跳、按 first-match + 隐式 deny 评估入/出 ACL，trace 每一步都引用
+配置行号。同一份配置，三个目的地三种结论。
+
+## 3. 多设备路径：单设备看不到的 transit ACL（1 分钟）
+
+```bash
+cfgdoctor path examples/path-r1.cfg examples/path-r2.cfg examples/path-r3.cfg \
+  --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443 --return  # delivered，对称
+cfgdoctor path examples/path-r1.cfg --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443
+# unknown-nexthop：拓扑不全时明说，不猜
+```
+
+讲：按下一跳地址归属在设备间交接，中间设备 R2 的入方向 ACL 会被评估
+——单设备模拟结构上看不到它。`--return` 再验回程：单向通、回程死、
+路径不对称都会单独报。
+
+## 4. 语义 diff：文本看着没问题，流量已经死了（1 分钟）
+
+```bash
+cfgdoctor diff examples/diff-before.cfg examples/diff-after.cfg  # exit 1，回归
+```
+
+讲：这次变更把默认路由切到备份链路（path-changed，正常），但顺手加的
+`deny tcp any any eq 443` 让 HTTPS 探针流量 lost。diff 对比四层：结构
+变更、路由表装/撤、问题 introduced/resolved、探针流量 gained/lost，
+退出码可直接做 CI 门禁。
+
+## 5. 跨设备一致性：单独都干净，合起来对不上（30 秒）
+
+```bash
+cfgdoctor examples/topology-r1.cfg                              # no issues
+cfgdoctor topology examples/topology-r1.cfg examples/topology-r2.cfg  # exit 1
+```
+
+讲：共享链路两端 OSPF area 不一致（0.0.0.0 vs 0.0.0.1，邻接永远建不
+起来）、BGP 邻居没有互指——这类错误任何单文件检查都看不见。
+
+## 6. Agent 修复闭环：义务只能被复验关闭，不能自称完成（1 分钟）
+
+```bash
+cfgdoctor --agent examples/broken.cfg   # JSON：7 条义务，5 条可自动修，2 条需决策
+cfgdoctor --fix examples/broken.cfg > fixed.cfg   # 只修确定的，其余列 unresolved
+cfgdoctor --agent fixed.cfg             # 复验：剩 2 条，0 条可自动修
+```
+
+讲：这是给 LLM/agent 的接口——每个问题变成一条义务（blocking/advisory、
+auto_repair/decision、决策缺什么外部信息）。`--fix` 只做配置自身能确定
+的修复；掩码该是多少、下一跳该指哪这类需要地址规划/拓扑知识的，明确
+留给人或模型决策，绝不猜一个 /24 填上。义务关闭的唯一方式是新一轮
+`--agent` 不再报告它，agent 不能靠自称完成来关义务。
+
+## 收尾一句话
+
+CfgDoctor 不是规则枚举器，而是配置验证引擎：诊断（35 条规则）、转发
+模拟（单设备 reach + 多设备 path + 回程）、语义 diff、跨设备一致性，
+最后以义务清单的形式成为 LLM 修配置的确定性验证层。102 个测试全过，
+`sh examples/demo.sh` 可一键复现以上全部结论。
