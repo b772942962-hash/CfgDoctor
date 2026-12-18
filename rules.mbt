@@ -547,18 +547,29 @@ fn check_bgp(cfg : Config, issues : Array[Issue]) -> Unit {
     // Advertised network must exist locally (interface subnet or
     // static route), otherwise BGP silently does not originate it.
     for network in bgp.networks {
-      let target = parse_ipv4(network)
+      // Stored as "<addr>" or "<addr> mask-form <mask>" (see parse.mbt:
+      // "<addr> <mask>"); with a mask the RIB must hold that exact
+      // prefix, without one any connected/static entry for the
+      // network address counts.
+      let parts = tokenize(network)
+      let target = parse_ipv4(parts[0])
+      let want_mask = if parts.length() >= 2 {
+        parse_ipv4(parts[1])
+      } else {
+        -1L
+      }
       let mut present = false
       for iface in cfg.interfaces {
-        if iface.ip != "" &&
-          in_subnet(target, parse_ipv4(iface.ip), parse_ipv4(iface.mask)) &&
-          (target & parse_ipv4(iface.mask)) ==
-            (parse_ipv4(iface.ip) & parse_ipv4(iface.mask)) {
+        let mask = parse_ipv4(iface.mask)
+        if iface.ip != "" && is_valid_mask(mask) &&
+          (target & mask) == (parse_ipv4(iface.ip) & mask) &&
+          (want_mask < 0L || want_mask == mask) {
           present = true
         }
       }
       for route in cfg.routes {
-        if route.network == network {
+        if route.network == parts[0] &&
+          (want_mask < 0L || parse_ipv4(route.mask) == want_mask) {
           present = true
         }
       }

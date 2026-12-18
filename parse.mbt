@@ -235,6 +235,13 @@ fn parse_bgp_line(
       n.update_source = tokens[3]
     }
   } else if tokens[0] == "network" && tokens.length() >= 2 {
-    bgp.networks.push(tokens[1])
+    // `network <addr> [mask <mask>]`: keep the mask when present —
+    // origination requires an exact prefix match in the RIB, so the
+    // mask decides which prefix is advertised.
+    if tokens.length() >= 4 && tokens[2] == "mask" {
+      bgp.networks.push(tokens[1] + " " + tokens[3])
+    } else {
+      bgp.networks.push(tokens[1])
+    }
   }
 }

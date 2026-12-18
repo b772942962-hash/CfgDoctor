@@ -171,12 +171,21 @@ fn check_topology_identity(
 /// config alone, so the caller stays silent). Areas are normalized
 /// so "0" and "0.0.0.0" compare equal.
 fn ospf_area_for(cfg : Config, iface : InterfaceCfg) -> String {
+  ospf_cover_for(cfg, iface).0
+}
+
+///|
+/// Like `ospf_area_for`, but also returns the line of the network
+/// statement that covers the interface (0 when uncovered/ambiguous)
+/// so learned routes can cite the config line that caused them.
+fn ospf_cover_for(cfg : Config, iface : InterfaceCfg) -> (String, Int) {
   let ip = parse_ipv4(iface.ip)
   if ip < 0L {
-    return ""
+    return ("", 0)
   }
   let mut best_wildcard = -1L
   let mut best_area = ""
+  let mut best_line = 0
   let mut ambiguous = false
   for proc in cfg.ospf {
     for net in proc.networks {
@@ -197,6 +206,7 @@ fn ospf_area_for(cfg : Config, iface : InterfaceCfg) -> String {
       if best_wildcard < 0L || wildcard < best_wildcard {
         best_wildcard = wildcard
         best_area = area
+        best_line = net.line
         ambiguous = false
       } else if wildcard == best_wildcard && area != best_area {
         ambiguous = true
@@ -204,9 +214,9 @@ fn ospf_area_for(cfg : Config, iface : InterfaceCfg) -> String {
     }
   }
   if ambiguous {
-    ""
+    ("", 0)
   } else {
-    best_area
+    (best_area, best_line)
   }
 }
 

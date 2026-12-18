@@ -55,6 +55,26 @@ pub fn simulate_reach_via(
   dport : Int,
   ingress_interface : String,
 ) -> ReachResult {
+  simulate_reach_with_table(
+    cfg, build_routing_table(cfg), from_ip, to_ip, proto, dport,
+    ingress_interface,
+  )
+}
+
+///|
+/// Like `simulate_reach_via`, but forwarding uses a caller-supplied
+/// routing table — multi-device path simulation passes the full
+/// table including OSPF/BGP routes learned from peer configs
+/// (`dynamic.mbt`), which a single config cannot determine.
+pub fn simulate_reach_with_table(
+  cfg : Config,
+  table : Array[RouteEntry],
+  from_ip : String,
+  to_ip : String,
+  proto : String,
+  dport : Int,
+  ingress_interface : String,
+) -> ReachResult {
   let steps : Array[String] = []
   let src = parse_ipv4(from_ip)
   let dst = parse_ipv4(to_ip)
@@ -178,7 +198,6 @@ pub fn simulate_reach_via(
   }
   }
   // Routing with next-hop recursion.
-  let table = build_routing_table(cfg)
   let mut target = dst
   let mut target_text = to_ip
   let mut nexthop = ""
@@ -217,9 +236,14 @@ pub fn simulate_reach_via(
         }
       }
       Some(entry) => {
+        let line_text = if entry.line > 0 {
+          " (line " + entry.line.to_string() + ")"
+        } else {
+          ""
+        }
         steps.push(
           "route lookup " + target_text + " -> " + describe_route(entry) +
-          " (line " + entry.line.to_string() + ")",
+          line_text,
         )
         if entry.kind == "connected" {
           egress = entry.interface

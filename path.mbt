@@ -123,6 +123,9 @@ pub fn simulate_path(
       )
     }
   }
+  // Full tables up front: connected+static plus the OSPF/BGP routes
+  // these configs would learn from each other (`dynamic.mbt`).
+  let tables = build_device_tables(devices)
   let mut current = start
   let mut ingress = ""
   while true {
@@ -144,8 +147,8 @@ pub fn simulate_path(
     }
     visited.push(current)
     let device = devices[current]
-    let result = simulate_reach_via(
-      device.cfg, from_ip, to_ip, proto, dport, ingress,
+    let result = simulate_reach_with_table(
+      device.cfg, tables[current], from_ip, to_ip, proto, dport, ingress,
     )
     hops.push({
       device: device.name,
