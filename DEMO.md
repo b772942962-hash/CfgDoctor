@@ -48,6 +48,24 @@ cfgdoctor path examples/path-r1.cfg --from 192.168.1.50 --to 192.168.3.50 --prot
 ——单设备模拟结构上看不到它。`--return` 再验回程：单向通、回程死、
 路径不对称都会单独报。
 
+每台设备用的是完整路由表，包括从其它配置学到的 OSPF/BGP 路由：
+
+```bash
+cfgdoctor path examples/ospf-r1.cfg examples/ospf-r2.cfg examples/ospf-r3.cfg \
+  --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443 --return  # delivered
+cfgdoctor path examples/bgp-r1.cfg examples/bgp-r2.cfg \
+  --from 192.168.1.50 --to 192.168.2.50 --proto tcp --dport 443 --return  # delivered
+```
+
+讲：这两个拓扑里一条静态路由都没有。OSPF 三台跑 SPF（同 area 才建
+邻接、cost 1/链路），trace 里能看到学到的路由
+`ospf 192.168.3.0/24 via 10.0.12.2 [area 0.0.0.0 cost 3]`；BGP 两台
+互指建会话、各自宣告 LAN，trace 显示
+`ebgp 192.168.2.0/24 via 10.0.12.2 [AS 65002]`。把 R3 的 area 改成 1，
+第一条命令立刻变 no-route——拓扑检查报的 area 不一致，在这里能看到
+它实际的转发后果。选路按 IOS 规则：最长前缀 → 管理距离（直连 0、
+静态 1、eBGP 20、OSPF 110、iBGP 200）→ metric。
+
 ## 4. 语义 diff：文本看着没问题，流量已经死了（1 分钟）
 
 ```bash
@@ -86,6 +104,7 @@ auto_repair/decision、决策缺什么外部信息）。`--fix` 只做配置自�
 ## 收尾一句话
 
 CfgDoctor 不是规则枚举器，而是配置验证引擎：诊断（35 条规则）、转发
-模拟（单设备 reach + 多设备 path + 回程）、语义 diff、跨设备一致性，
-最后以义务清单的形式成为 LLM 修配置的确定性验证层。102 个测试全过，
-`sh examples/demo.sh` 可一键复现以上全部结论。
+模拟（单设备 reach + 多设备 path + 回程，含 OSPF/BGP 学到的路由）、
+语义 diff、跨设备一致性，最后以义务清单的形式成为 LLM 修配置的
+确定性验证层。113 个测试全过，`sh examples/demo.sh` 可一键复现以上
+全部结论。

@@ -50,8 +50,10 @@ CfgDoctor found 7 issue(s):
 Example inputs live in `examples/` (`broken.cfg`, `clean.cfg`,
 `routing.cfg` with OSPF/BGP problems, and `reachability.cfg` for the
 forwarding simulation below, `path-r1.cfg`/`path-r2.cfg`/`path-r3.cfg`
-for the multi-device path simulation, and
-`diff-before.cfg`/`diff-after.cfg` for semantic diff, and
+for the multi-device path simulation,
+`ospf-r1.cfg`/`ospf-r2.cfg`/`ospf-r3.cfg` and
+`bgp-r1.cfg`/`bgp-r2.cfg` for path over OSPF/BGP-learned routes
+(no static routes), `diff-before.cfg`/`diff-after.cfg` for semantic diff, and
 `topology-r1.cfg`/`topology-r2.cfg` for cross-device consistency). Passing several files or a
 directory batch-checks them all and prints a per-file report plus a
 summary; `--json` then emits `[{"file": ..., "issues": [...]}, ...]`.
@@ -123,6 +125,24 @@ example, `--to 192.168.3.66` is blocked by exactly that ACL). Each
 hop keeps its full forwarding trace with line numbers, and
 `--json` emits `cfgdoctor.path/v1` (verdict, device chain, per-hop
 ingress/egress/next-hop and traces) for agents and CI.
+
+Each device forwards with its **full routing table**, including the
+routes OSPF and BGP would learn from the other supplied configs —
+`examples/ospf-r1.cfg`/`ospf-r2.cfg`/`ospf-r3.cfg` contain no static
+routes at all, yet the LAN-to-LAN flow delivers both ways, and the
+trace shows why: `route lookup 192.168.3.50 -> ospf 192.168.3.0/24
+via 10.0.12.2 [area 0.0.0.0 cost 3]`. Likewise
+`examples/bgp-r1.cfg`/`bgp-r2.cfg` deliver via `ebgp 192.168.2.0/24
+via 10.0.12.2 [AS 65002]`. Route selection follows IOS: longest
+prefix, then administrative distance (connected 0, static 1, eBGP
+20, OSPF 110, iBGP 200), then metric — so a static route shadows an
+OSPF route to the same prefix, while a longer OSPF prefix still
+beats a static default. The forwarding consequence of a topology
+fault is therefore visible in the same run: change R3's OSPF area
+to 1 and the flow above reports `no-route` (no adjacency, LAN never
+learned); delete one side's BGP `neighbor` statement and the
+session never establishes. Model boundaries are listed under
+Assumptions.
 
 Where the configs alone do not determine the path, the verdict
 says so instead of guessing: `no-ingress` (no supplied device has
@@ -408,12 +428,26 @@ instead of guessing.
   hop, `route-nexthop-loop` fires instead. A route cannot resolve
   its own next hop, and shutdown interfaces install no connected
   route, so their subnets do not terminate a chain.
-- **Dynamic routing is not modeled.** OSPF/BGP are checked for
-  configuration sanity (router-id, wildcard, remote-as, ...), but
-  routes they would learn at runtime are not simulated. A static
+- **Dynamic routing is modeled across supplied configs, simplified.**
+  In `path`, OSPF adjacencies form on shared links where both ends
+  are up, mutually on-link, and in the same area; every
+  OSPF-covered up interface subnet is originated and SPF runs with
+  cost 1 per link (interface cost/bandwidth, passive-interface,
+  stub/NSSA, filtering and ECMP are not modelled; a multi-area
+  device transits between its areas). BGP sessions establish only
+  when both sides point at each other with matching remote-as;
+  eBGP also requires a directly connected neighbour (no
+  `ebgp-multihop`), iBGP a neighbour reachable in the
+  connected+static+OSPF table. Origination needs the exact prefix
+  already in the local table; propagation is path-vector with
+  AS-path loop prevention and iBGP split horizon, eBGP rewrites the
+  next hop, iBGP keeps it (no next-hop-self), and best path is
+  eBGP-before-iBGP then shortest AS path (no weight/local-pref/
+  MED). Single-device checks still see one config only: a static
   next hop that only a dynamic route would resolve is reported
-  unreachable under this assumption; treat that verdict as "not
-  resolvable from this config alone".
+  unreachable there — read it as "not resolvable from this config
+  alone" — and `reach`/`diff` on one file use connected+static
+  only, since there is no peer to learn from.
 - **Masks are never guessed.** `invalid-mask` is an error with no
   automatic repair and no suggested mask: the correct mask is a
   property of the addressing plan, not of the broken line, and
@@ -433,9 +467,11 @@ instead of guessing.
   policy routing, or dynamic-route state. `diff` probe verdicts
   inherit the same boundary. `path` extends the same simulation
   across the supplied devices, handing off by next-hop address
-  ownership; devices not supplied are outside the model
-  (`unknown-nexthop`), and NAT/policy routing/dynamic-route state
-  remain unmodelled on every hop. The same boundary applies to
+  ownership and forwarding with each device's full table
+  (connected+static+OSPF+BGP, per the dynamic-routing bullet
+  above); devices not supplied are outside the model
+  (`unknown-nexthop`), and NAT/policy routing remain unmodelled on
+  every hop. The same boundary applies to
   `bgp-neighbor-unreachable`: it only fires when no connected or
   static route covers the peer *and* the config has no OSPF
   process that could carry the peer address (the usual
@@ -491,6 +527,9 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
 - `topology.mbt` — cross-device consistency: duplicate identity,
   shared-link mask/OSPF-area agreement, BGP neighbour symmetry
 - `routing.mbt` — routing-table construction + longest-prefix match
+  (prefix, then administrative distance, then metric)
+- `dynamic.mbt` — OSPF SPF and BGP path-vector route learning across
+  the supplied configs, installed into each device's table for `path`
 - `reach.mbt` — forwarding simulation: ingress ACL, route recursion,
   egress ACL, explainable trace (text/JSON)
 - `path.mbt` — multi-device path simulation: next-hop-ownership
@@ -526,8 +565,8 @@ The December-review demo is `examples/demo.sh` (scripted,
 self-verifying walkthrough of diagnose -> reach/path -> diff ->
 topology -> agent repair loop on the bundled examples; narration in
 [DEMO.md](DEMO.md)). Next candidates: a larger real-world-style
-example topology, and reach/path over OSPF/BGP-learned routes
-instead of connected+static only.
+example topology combining OSPF+BGP+ACLs, and diff over a whole
+topology (probe flows before/after a multi-device change).
 
 ## License
 

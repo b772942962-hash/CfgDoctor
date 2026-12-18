@@ -63,6 +63,12 @@ step "path: three devices, transit ACL evaluated, return verified" 0 "symmetric 
   --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443 --return
 step "path: partial topology is reported, not guessed" 1 "unknown-nexthop" \
   path examples/path-r1.cfg --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443
+step "path: no static routes at all -- OSPF-learned routes carry it" 0 "ospf 192.168.3.0/24 via 10.0.12.2" \
+  path examples/ospf-r1.cfg examples/ospf-r2.cfg examples/ospf-r3.cfg \
+  --from 192.168.1.50 --to 192.168.3.50 --proto tcp --dport 443 --return
+step "path: eBGP-originated LANs, AS path in the trace" 0 "ebgp 192.168.2.0/24 via 10.0.12.2 [AS 65002]" \
+  path examples/bgp-r1.cfg examples/bgp-r2.cfg \
+  --from 192.168.1.50 --to 192.168.2.50 --proto tcp --dport 443 --return
 
 step "diff: failover looks fine textually, kills HTTPS semantically" 1 "[lost]" \
   diff examples/diff-before.cfg examples/diff-after.cfg
