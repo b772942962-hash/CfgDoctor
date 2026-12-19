@@ -87,7 +87,19 @@ cfgdoctor topology examples/topology-r1.cfg examples/topology-r2.cfg  # exit 1
 讲：共享链路两端 OSPF area 不一致（0.0.0.0 vs 0.0.0.1，邻接永远建不
 起来）、BGP 邻居没有互指——这类错误任何单文件检查都看不见。
 
-## 6. Agent 修复闭环：义务只能被复验关闭，不能自称完成（1 分钟）
+## 6. 拓扑级 diff：一行 area 改动，全网流量陪葬（30 秒）
+
+```bash
+cfgdoctor topodiff examples/topodiff-before examples/topodiff-after  # exit 1
+```
+
+讲：两个快照之间唯一的改动是 R3 的 OSPF area 0→1。R3 单独诊断干净、
+单设备 diff 也无害，但 topodiff 把探针流量在两个快照上各跑一遍：
+R2-R3 邻接断、R1 学到的 192.168.3.0/24 被撤销、4 条 LAN 间探针全
+lost——变更窗口上线前就能在 CI 里拦住。改道不丢包（如删冗余直连
+链路）报 path-changed，不算回归。
+
+## 7. Agent 修复闭环：义务只能被复验关闭，不能自称完成（1 分钟）
 
 ```bash
 cfgdoctor --agent examples/broken.cfg   # JSON：7 条义务，5 条可自动修，2 条需决策
@@ -105,6 +117,6 @@ auto_repair/decision、决策缺什么外部信息）。`--fix` 只做配置自�
 
 CfgDoctor 不是规则枚举器，而是配置验证引擎：诊断（35 条规则）、转发
 模拟（单设备 reach + 多设备 path + 回程，含 OSPF/BGP 学到的路由）、
-语义 diff、跨设备一致性，最后以义务清单的形式成为 LLM 修配置的
-确定性验证层。113 个测试全过，`sh examples/demo.sh` 可一键复现以上
+语义 diff、跨设备一致性、拓扑级 diff，最后以义务清单的形式成为
+LLM 修配置的确定性验证层。123 个测试全过，`sh examples/demo.sh` 可一键复现以上
 全部结论。

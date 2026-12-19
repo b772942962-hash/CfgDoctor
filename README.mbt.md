@@ -30,6 +30,7 @@ moon run cmd/main --target native -- --agent examples/broken.cfg
 moon run cmd/main --target native -- --disable missing-description --severity missing-hostname=error examples/broken.cfg
 moon run cmd/main --target native -- diff examples/diff-before.cfg examples/diff-after.cfg
 moon run cmd/main --target native -- topology examples/topology-r1.cfg examples/topology-r2.cfg
+moon run cmd/main --target native -- topodiff examples/topodiff-before examples/topodiff-after
 moon run cmd/main --target native -- a.cfg b.cfg        # batch-check files
 moon run cmd/main --target native -- --help
 moon run cmd/main                                    # built-in broken sample
@@ -245,6 +246,49 @@ error-severity issue or a previously reachable flow now lost — and
 config changes and as the before/after check in an agent repair
 loop (`summary.regressions == 0` in the JSON).
 
+## Topology diff (`topodiff`)
+
+`diff` compares two configs; `topodiff` compares two snapshots of a
+whole topology — each a directory of config files (or one file),
+devices matched by hostname. This is the change single-device diff
+cannot see: in the bundled example the only edit is R3's OSPF area
+0 -> 1. R3 still diagnoses clean and its own diff is benign, yet the
+R2-R3 adjacency drops, R1's learned route to R3's LAN is withdrawn,
+and every LAN-to-LAN flow dies:
+
+```bash
+cfgdoctor topodiff examples/topodiff-before examples/topodiff-after
+cfgdoctor topodiff before/ after/ --flow 192.168.1.50>192.168.3.50/tcp/443
+cfgdoctor topodiff before/ after/ --json   # cfgdoctor.topodiff/v1
+```
+
+```
+Routing tables (4):
+  - R1: route withdrawn: ospf 192.168.3.0/24 via 10.0.12.2 [area 0.0.0.0 cost 3]
+  ...
+Flow impact (4 changed of 4 probes):
+  [lost] 192.168.1.50 -> 192.168.3.50 proto tcp dport 443: delivered -> no-route (R1 -> R2 -> R3 => R1)
+  ...
+Verdict: REGRESSION (5 introduced error(s)/lost flow(s))
+```
+
+It reports devices added/removed, per-device structural changes,
+the full-table routing delta per device *including learned
+OSPF/BGP routes* (best route per prefix only — a shadowed entry
+that never forwards traffic is not a routing change), single- and
+cross-device issues introduced vs resolved, and probe flows
+simulated across the whole topology on both snapshots:
+`lost` (delivered -> not), `gained`, `path-changed` (delivered both
+ways over a different device chain, e.g. a redundant link removed),
+`verdict-changed`. Without `--flow`, probes are auto-derived
+LAN-to-LAN: a representative host in every host subnet (prefix
+<= /24) of either snapshot talking to every other, as generic IP
+and tcp/443, capped at 256. Exit code is 1 only on regression — a
+newly introduced error-severity issue or a lost flow — so a
+multi-device change window can be gated in CI from two config
+snapshots. Rule options (`--disable`/`--only`/`--severity`) apply
+to both snapshots.
+
 ## LLM/agent repair loop (`--agent`)
 
 `--agent` emits a versioned structured diagnosis
@@ -340,7 +384,7 @@ forwarding, not rules, and accepting them would be a silent no-op.
 | Code | Meaning |
 |---|---|
 | 0 | No error-severity issues (warnings alone do not fail) |
-| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff` found a regression (new error or lost flow); `topology` found an error-severity cross-device issue |
+| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff`/`topodiff` found a regression (new error or lost flow); `topology` found an error-severity cross-device issue |
 | 2 | Usage error or unreadable input file |
 
 ## CI integration
@@ -511,6 +555,7 @@ let path   = @CfgDoctor.simulate_path(devices, "192.168.1.50", "192.168.3.50", "
 let both   = @CfgDoctor.simulate_bidirectional_path(devices, "192.168.1.50", "192.168.3.50", "tcp", 443) // + return flow
 let topo   = @CfgDoctor.check_topology(devices)  // cross-device consistency findings
 let diff   = @CfgDoctor.diff_configs(old_cfg, new_cfg, [])  // [] = auto probes
+let td     = @CfgDoctor.diff_topologies(before, after, []) // topology snapshots, [] = auto probes
 let (gate, err) = @CfgDoctor.parse_rule_config(["acl-unbound"], [], ["missing-hostname=error"])
 let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad specs
 ```
@@ -537,6 +582,8 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
   (`--return`) one-way/asymmetry detection (text/JSON)
 - `diff.mbt` — semantic diff: structure, RIB delta, issue delta,
   probe-flow impact (gained/lost/path-changed), regression gate
+- `topodiff.mbt` — topology-level diff: snapshot comparison by
+  hostname, learned-route delta, LAN-to-LAN probe impact
 - `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
 - `ruleconfig.mbt` — per-rule enable/disable/severity configuration
 - `report.mbt` — text/JSON reporters and exit-code mapping
@@ -563,10 +610,9 @@ characters, CRLF input and very long lines.
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues).
 The December-review demo is `examples/demo.sh` (scripted,
 self-verifying walkthrough of diagnose -> reach/path -> diff ->
-topology -> agent repair loop on the bundled examples; narration in
-[DEMO.md](DEMO.md)). Next candidates: a larger real-world-style
-example topology combining OSPF+BGP+ACLs, and diff over a whole
-topology (probe flows before/after a multi-device change).
+topology/topodiff -> agent repair loop on the bundled examples;
+narration in [DEMO.md](DEMO.md)). Next candidate: a larger
+real-world-style example topology combining OSPF+BGP+ACLs.
 
 ## License
 

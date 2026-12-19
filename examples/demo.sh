@@ -78,6 +78,9 @@ step "topology: each file clean alone..." 0 "no issues found" \
 step "topology: ...together they disagree on OSPF area + BGP" 1 "topology-ospf-area-mismatch" \
   topology examples/topology-r1.cfg examples/topology-r2.cfg
 
+step "topodiff: one area edit on R3, every LAN flow lost" 1 "route withdrawn: ospf 192.168.3.0/24" \
+  topodiff examples/topodiff-before examples/topodiff-after
+
 # Agent repair loop: obligations open -> auto-fix -> re-verify.
 # Only a fresh --agent run closes an obligation; what needs a human
 # decision stays open instead of being guessed.

@@ -164,3 +164,54 @@ test "topodiff: rendering names the regression and JSON schema" {
   assert_true(json.contains("\"schema\": \"cfgdoctor.topodiff/v1\""))
   assert_true(json.contains("\"kind\": \"lost\""))
 }
+
+test "topodiff: removing direct link reroutes, path-changed not lost" {
+  // Triangle R1-R2-R3 plus a direct R1-R3 link. OSPF prefers the
+  // direct link (cost 2 to R3's LAN vs 3 via R2); removing it
+  // reroutes through R2 — delivered both ways, different chain,
+  // so no regression. (Shutdown would also trip shutdown-with-ip,
+  // which is a real introduced error, not a pure reroute.)
+  fn triangle(with_direct : Bool) -> Array[@CfgDoctor.DeviceCfg] {
+    let r1 =
+      "hostname R1\n" +
+      "interface GigabitEthernet0/0\n ip address 192.168.1.1 255.255.255.0\n" +
+      " no shutdown\n" +
+      "interface GigabitEthernet0/1\n ip address 10.0.12.1 255.255.255.252\n" +
+      " no shutdown\n" +
+      (if with_direct {
+        "interface GigabitEthernet0/2\n ip address 10.0.13.1 255.255.255.252\n" +
+        " no shutdown\n"
+      } else {
+        ""
+      }) +
+      "router ospf 1\n network 0.0.0.0 255.255.255.255 area 0\n"
+    let r2 =
+      "hostname R2\n" +
+      "interface GigabitEthernet0/0\n ip address 10.0.12.2 255.255.255.252\n" +
+      " no shutdown\n" +
+      "interface GigabitEthernet0/1\n ip address 10.0.23.1 255.255.255.252\n" +
+      " no shutdown\n" +
+      "router ospf 1\n network 0.0.0.0 255.255.255.255 area 0\n"
+    let r3 =
+      "hostname R3\n" +
+      "interface GigabitEthernet0/0\n ip address 10.0.23.2 255.255.255.252\n" +
+      " no shutdown\n" +
+      "interface GigabitEthernet0/1\n ip address 192.168.3.1 255.255.255.0\n" +
+      " no shutdown\n" +
+      "interface GigabitEthernet0/2\n ip address 10.0.13.2 255.255.255.252\n" +
+      " no shutdown\n" +
+      "router ospf 1\n network 0.0.0.0 255.255.255.255 area 0\n"
+    [td_device("R1", r1), td_device("R2", r2), td_device("R3", r3)]
+  }
+  let diff = @CfgDoctor.diff_topologies(
+    triangle(true), triangle(false), [],
+  )
+  assert_true(diff.flow_changes.length() > 0)
+  for change in diff.flow_changes {
+    assert_eq(change.kind, "path-changed")
+    assert_eq(change.before_verdict, "delivered")
+    assert_eq(change.after_verdict, "delivered")
+  }
+  assert_eq(diff.regressions, 0)
+  assert_eq(@CfgDoctor.topodiff_exit_code(diff), 0)
+}
