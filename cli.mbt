@@ -10,7 +10,7 @@ pub struct CliOptions {
   clean : Bool // diagnose the built-in clean sample instead
   help : Bool
   error : String // non-empty when the arguments are invalid
-  command : String // "" = diagnose, "reach"/"path"/"diff"/"topology"
+  command : String // "" = diagnose, "reach"/"path"/"diff"/"topology"/"topodiff"
   from_ip : String // reach: source address
   to_ip : String // reach: destination address
   proto : String // reach: ip | tcp | udp | icmp
@@ -33,6 +33,7 @@ pub fn usage_text() -> String {
   "  cfgdoctor path <config-file>... --from <ip> --to <ip> [options]\n" +
   "  cfgdoctor diff <old-file> <new-file> [options]\n" +
   "  cfgdoctor topology <config-file> <config-file>... [options]\n" +
+  "  cfgdoctor topodiff <before-dir> <after-dir> [options]\n" +
   "\n" +
   "Arguments:\n" +
   "  config-file-or-dir   IOS-style config file(s) to diagnose;\n" +
@@ -100,7 +101,22 @@ pub fn usage_text() -> String {
   "                      and reciprocal-neighbour symmetry. Exit 1\n" +
   "                      on any error-severity finding. Rule options\n" +
   "                      (--disable/--only/--severity) and --json\n" +
-  "                      apply as in diagnosis.\n"
+  "                      apply as in diagnosis.\n" +
+  "\n" +
+  "Topology diff:\n" +
+  "  topodiff <before> <after>\n" +
+  "                      compare two topology snapshots (each a\n" +
+  "                      directory of config files, or one file):\n" +
+  "                      devices added/removed (matched by\n" +
+  "                      hostname), per-device structural and\n" +
+  "                      full-table routing changes including\n" +
+  "                      learned OSPF/BGP routes, single- and\n" +
+  "                      cross-device issues introduced/resolved,\n" +
+  "                      and LAN-to-LAN probe flows gained/lost/\n" +
+  "                      rerouted across the whole topology.\n" +
+  "                      Exit 1 on regression: a new error issue\n" +
+  "                      or a lost flow. --flow, --json and rule\n" +
+  "                      options apply as in diff.\n"
 }
 
 ///|
@@ -126,7 +142,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   while i < args.length() {
     let arg = args[i]
     if i == 0 && (arg == "reach" || arg == "path" || arg == "diff" ||
-      arg == "topology") {
+      arg == "topology" || arg == "topodiff") {
       command = arg
     } else if arg == "--json" {
       json = true
@@ -207,13 +223,17 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   if agent && fix {
     error = "--agent and --fix cannot be combined"
   }
-  if command == "diff" {
+  if command == "diff" || command == "topodiff" {
     if paths.length() != 2 {
-      error = "diff needs exactly two config files: <old> <new>"
+      error = if command == "diff" {
+        "diff needs exactly two config files: <old> <new>"
+      } else {
+        "topodiff needs exactly two snapshots: <before-dir> <after-dir>"
+      }
     } else if fix || clean || agent {
-      error = "diff cannot be combined with --fix/--clean/--agent"
+      error = command + " cannot be combined with --fix/--clean/--agent"
     } else if from_ip != "" || to_ip != "" {
-      error = "diff probes use --flow, not --from/--to"
+      error = command + " probes use --flow, not --from/--to"
     } else {
       for spec in flows {
         match parse_flow_spec(spec) {
@@ -223,7 +243,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
       }
     }
   } else if flows.length() > 0 {
-    error = "--flow only works with the diff command"
+    error = "--flow only works with the diff/topodiff commands"
   }
   if command == "topology" {
     if paths.length() < 2 {
@@ -252,7 +272,9 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     } else if fix || clean || agent {
       error = command + " cannot be combined with --fix/--clean/--agent"
     }
-  } else if command != "topology" && (from_ip != "" || to_ip != "") {
+  } else if command != "topology" && command != "diff" &&
+    command != "topodiff" &&
+    (from_ip != "" || to_ip != "") {
     error = "--from/--to only work with the reach/path commands"
   }
   // Rule configuration is validated here so a typo'd rule name

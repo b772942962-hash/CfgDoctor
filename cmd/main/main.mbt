@@ -135,6 +135,25 @@ fn main {
     // 1 = error-severity cross-device finding, 0 = consistent.
     @env.exit(@CfgDoctor.topology_exit_code(findings))
   }
+  if opts.command == "topodiff" {
+    let before = read_snapshot(opts.paths[0])
+    let after = read_snapshot(opts.paths[1])
+    let flows : Array[@CfgDoctor.FlowSpec] = []
+    for spec in opts.flows {
+      match @CfgDoctor.parse_flow_spec(spec) {
+        Some(flow) => flows.push(flow)
+        None => () // parse_args already rejected invalid specs
+      }
+    }
+    let diff = @CfgDoctor.diff_topologies_with(before, after, flows, rule_cfg)
+    if opts.json {
+      println(@CfgDoctor.render_topodiff_json(diff, opts.paths[0], opts.paths[1]))
+    } else {
+      println(@CfgDoctor.render_topodiff_text(diff, opts.paths[0], opts.paths[1]))
+    }
+    // 1 = regression (new error issue or lost flow), 0 = safe change.
+    @env.exit(@CfgDoctor.topodiff_exit_code(diff))
+  }
   if opts.command == "diff" {
     let old_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[0]))
     let new_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[1]))
@@ -251,6 +270,49 @@ fn main {
   // Exit codes: 0 = no errors, 1 = error-severity issues found,
   // 2 = usage error / unreadable input (handled above).
   @env.exit(worst)
+}
+
+///|
+///|
+/// One topology snapshot for topodiff: a directory expands to its
+/// config files (sorted, so device order is stable), a plain file
+/// is a one-device snapshot. Devices are named by hostname, falling
+/// back to the file path, matching `path`/`topology`.
+fn read_snapshot(path : String) -> Array[@CfgDoctor.DeviceCfg] {
+  let files : Array[String] = []
+  let is_dir = try @fs.is_dir(path) catch { _ => false }
+  if is_dir {
+    let entries = try @fs.read_dir(path) catch {
+      _ => {
+        println("cfgdoctor: cannot read directory: " + path)
+        @env.exit(2)
+      }
+    }
+    let names : Array[String] = []
+    for entry in entries {
+      if @CfgDoctor.is_config_filename(entry) {
+        names.push(entry)
+      }
+    }
+    sort_strings(names)
+    let prefix = if path.has_suffix("/") { path } else { path + "/" }
+    for name in names {
+      files.push(prefix + name)
+    }
+    if files.length() == 0 {
+      println("cfgdoctor: no config files found in directory: " + path)
+      @env.exit(2)
+    }
+  } else {
+    files.push(path)
+  }
+  let devices : Array[@CfgDoctor.DeviceCfg] = []
+  for file in files {
+    let cfg = @CfgDoctor.parse_config(read_or_exit(file))
+    let name = if cfg.hostname != "" { cfg.hostname } else { file }
+    devices.push({ name, cfg })
+  }
+  devices
 }
 
 ///|

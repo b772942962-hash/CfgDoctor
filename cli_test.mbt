@@ -138,3 +138,40 @@ test "cli: --return only works with path" {
   )
   assert_true(@CfgDoctor.parse_args(["r1.cfg", "--return"]).error != "")
 }
+
+test "parse_args: topodiff command with --flow probes" {
+  let opts = @CfgDoctor.parse_args([
+    "topodiff", "before/", "after/",
+    "--flow", "192.168.1.50>192.168.3.50/tcp/443", "--json",
+  ])
+  assert_eq(opts.error, "")
+  assert_eq(opts.command, "topodiff")
+  assert_eq(opts.paths.length(), 2)
+  assert_eq(opts.flows.length(), 1)
+  assert_true(opts.json)
+}
+
+test "parse_args: topodiff validation" {
+  assert_true(@CfgDoctor.parse_args(["topodiff", "only/"]).error != "")
+  assert_true(
+    @CfgDoctor.parse_args(["topodiff", "a/", "b/", "c/"]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["topodiff", "a/", "b/", "--fix"]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["topodiff", "a/", "b/", "--from", "10.0.0.1"])
+      .error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["topodiff", "a/", "b/", "--flow", "bogus"])
+      .error != "",
+  )
+  // Rule options apply to topodiff (unlike reach/path).
+  assert_eq(
+    @CfgDoctor.parse_args([
+      "topodiff", "a/", "b/", "--disable", "duplicate-ip",
+    ]).error,
+    "",
+  )
+}
