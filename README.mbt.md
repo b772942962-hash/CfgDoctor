@@ -31,6 +31,7 @@ moon run cmd/main --target native -- --disable missing-description --severity mi
 moon run cmd/main --target native -- diff examples/diff-before.cfg examples/diff-after.cfg
 moon run cmd/main --target native -- topology examples/topology-r1.cfg examples/topology-r2.cfg
 moon run cmd/main --target native -- topodiff examples/topodiff-before examples/topodiff-after
+moon run cmd/main --target native -- resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg
 moon run cmd/main --target native -- a.cfg b.cfg        # batch-check files
 moon run cmd/main --target native -- --help
 moon run cmd/main                                    # built-in broken sample
@@ -289,6 +290,50 @@ multi-device change window can be gated in CI from two config
 snapshots. Rule options (`--disable`/`--only`/`--severity`) apply
 to both snapshots.
 
+## Single-link failure resilience (`resilience`)
+
+`path` proves a flow gets through *now*; `resilience` asks
+whether the redundancy on the diagram is real. It sweeps every
+shared link in the supplied topology — a pair of up interfaces
+on two devices that are mutually on-link — shutting both ends,
+rebuilding every device's full table (including the OSPF/BGP
+routes the remaining configs would learn from each other), and
+re-simulating every probe flow the intact topology delivers:
+
+```bash
+cfgdoctor resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg
+cfgdoctor resilience r1.cfg r2.cfg r3.cfg --flow 192.168.1.50>192.168.2.50/tcp/443
+cfgdoctor resilience r1.cfg r2.cfg r3.cfg --json   # cfgdoctor.resilience/v1
+```
+
+```
+Baseline: 12 of 12 probe flow(s) delivered in the intact topology
+Links: 3 tested
+
+[ok] R1 GigabitEthernet0/1 <-> R2 GigabitEthernet0/1 (10.0.12.0/30): all 12 delivered flow(s) survive
+  [rerouted] 192.168.1.50 -> 192.168.2.50 proto ip: R1 -> R2 => R1 -> R3 -> R2
+  ...
+Verdict: RESILIENT to any single tested link failure
+```
+
+The bundled example is an OSPF triangle (exit 0, every failure
+reroutes via the third router); the same command on the linear
+`ospf-r1..r3` chain reports both links `[CRITICAL]` and exits
+1. A link is critical when its failure loses at least one
+baseline-delivered flow — including the case where a backup
+path exists topologically but a transit ACL on it kills the
+rerouted flow. Flows already undelivered in the intact topology
+are counted in the baseline but never blamed on a link, and
+with no delivered probes (or no shared links) the verdict is
+`INCONCLUSIVE`, not resilient. Probes auto-derive LAN-to-LAN
+(ip + tcp/443, cap 256) as in `topodiff`, or come from
+repeatable `--flow`; at most 128 links are swept and the report
+says so if more were discovered. Device failure, shared-risk
+groups and reconvergence transients are not modelled — the
+sweep judges the reconverged steady state. Rule options are
+rejected, as in `path`: this simulates forwarding, not rules.
+
+
 ## LLM/agent repair loop (`--agent`)
 
 `--agent` emits a versioned structured diagnosis
@@ -376,7 +421,7 @@ operator has explicitly accepted it. The `--agent` document
 records the gate it ran under (`rule_config`) and its
 verify/fix commands reproduce the flags, so an agent cannot close
 obligations by re-running under a relaxed gate and claiming the
-default one passed. `reach`/`path` reject rule flags: they simulate
+default one passed. `reach`/`path`/`resilience` reject rule flags: they simulate
 forwarding, not rules, and accepting them would be a silent no-op.
 
 ## Exit codes
@@ -384,7 +429,7 @@ forwarding, not rules, and accepting them would be a silent no-op.
 | Code | Meaning |
 |---|---|
 | 0 | No error-severity issues (warnings alone do not fail) |
-| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff`/`topodiff` found a regression (new error or lost flow); `topology` found an error-severity cross-device issue |
+| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff`/`topodiff` found a regression (new error or lost flow); `topology` found an error-severity cross-device issue; `resilience` found a critical link (single failure loses a delivered flow) |
 | 2 | Usage error or unreadable input file |
 
 ## CI integration
@@ -584,6 +629,8 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
   probe-flow impact (gained/lost/path-changed), regression gate
 - `topodiff.mbt` — topology-level diff: snapshot comparison by
   hostname, learned-route delta, LAN-to-LAN probe impact
+- `resilience.mbt` — single-link failure sweep: critical-link
+  (single point of failure) detection with reroute reporting
 - `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
 - `ruleconfig.mbt` — per-rule enable/disable/severity configuration
 - `report.mbt` — text/JSON reporters and exit-code mapping
@@ -610,7 +657,7 @@ characters, CRLF input and very long lines.
 Tracked in [Issues](https://github.com/b772942962-hash/CfgDoctor/issues).
 The December-review demo is `examples/demo.sh` (scripted,
 self-verifying walkthrough of diagnose -> reach/path -> diff ->
-topology/topodiff -> agent repair loop on the bundled examples;
+topology/topodiff/resilience -> agent repair loop on the bundled examples;
 narration in [DEMO.md](DEMO.md)). Next candidate: a larger
 real-world-style example topology combining OSPF+BGP+ACLs.
 
