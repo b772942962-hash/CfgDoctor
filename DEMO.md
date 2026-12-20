@@ -99,7 +99,21 @@ R2-R3 邻接断、R1 学到的 192.168.3.0/24 被撤销、4 条 LAN 间探针全
 lost——变更窗口上线前就能在 CI 里拦住。改道不丢包（如删冗余直连
 链路）报 path-changed，不算回归。
 
-## 7. Agent 修复闭环：义务只能被复验关闭，不能自称完成（1 分钟）
+## 7. 单链路故障韧性：冗余是真的还是画的（30 秒）
+
+```bash
+cfgdoctor resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg  # exit 0
+cfgdoctor resilience examples/ospf-r1.cfg examples/ospf-r2.cfg examples/ospf-r3.cfg                    # exit 1
+```
+
+讲：逐条把共享链路两端 shutdown、重建全表（含 OSPF/BGP 学到的路由）、
+把完好拓扑下已通的探针流量全部重跑。三角拓扑每条链路断了都经第三台
+改道（rerouted），判 RESILIENT；线性链两条链路都是单点故障（CRITICAL），
+exit 1。备份路径存在但被 transit ACL 挡住的流量算 lost 不算 rerouted；
+完好时就不通的流量不会赖到链路头上，没有已通探针时判 INCONCLUSIVE
+而不是假装韧性。
+
+## 8. Agent 修复闭环：义务只能被复验关闭，不能自称完成（1 分钟）
 
 ```bash
 cfgdoctor --agent examples/broken.cfg   # JSON：7 条义务，5 条可自动修，2 条需决策
@@ -117,6 +131,6 @@ auto_repair/decision、决策缺什么外部信息）。`--fix` 只做配置自�
 
 CfgDoctor 不是规则枚举器，而是配置验证引擎：诊断（35 条规则）、转发
 模拟（单设备 reach + 多设备 path + 回程，含 OSPF/BGP 学到的路由）、
-语义 diff、跨设备一致性、拓扑级 diff，最后以义务清单的形式成为
-LLM 修配置的确定性验证层。123 个测试全过，`sh examples/demo.sh` 可一键复现以上
+语义 diff、跨设备一致性、拓扑级 diff、单链路故障韧性扫描，最后以义务清单的形式成为
+LLM 修配置的确定性验证层。131 个测试全过，`sh examples/demo.sh` 可一键复现以上
 全部结论。

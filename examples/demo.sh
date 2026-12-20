@@ -81,6 +81,11 @@ step "topology: ...together they disagree on OSPF area + BGP" 1 "topology-ospf-a
 step "topodiff: one area edit on R3, every LAN flow lost" 1 "route withdrawn: ospf 192.168.3.0/24" \
   topodiff examples/topodiff-before examples/topodiff-after
 
+step "resilience: OSPF triangle reroutes around any single link failure" 0 "RESILIENT" \
+  resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg
+step "resilience: the linear OSPF chain has two single points of failure" 1 "NOT RESILIENT (2 critical link(s)" \
+  resilience examples/ospf-r1.cfg examples/ospf-r2.cfg examples/ospf-r3.cfg
+
 # Agent repair loop: obligations open -> auto-fix -> re-verify.
 # Only a fresh --agent run closes an obligation; what needs a human
 # decision stays open instead of being guessed.
