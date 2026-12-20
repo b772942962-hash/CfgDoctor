@@ -10,7 +10,7 @@ pub struct CliOptions {
   clean : Bool // diagnose the built-in clean sample instead
   help : Bool
   error : String // non-empty when the arguments are invalid
-  command : String // "" = diagnose, "reach"/"path"/"diff"/"topology"/"topodiff"
+  command : String // "" = diagnose, "reach"/"path"/"diff"/"topology"/"topodiff"/"resilience"
   from_ip : String // reach: source address
   to_ip : String // reach: destination address
   proto : String // reach: ip | tcp | udp | icmp
@@ -34,6 +34,7 @@ pub fn usage_text() -> String {
   "  cfgdoctor diff <old-file> <new-file> [options]\n" +
   "  cfgdoctor topology <config-file> <config-file>... [options]\n" +
   "  cfgdoctor topodiff <before-dir> <after-dir> [options]\n" +
+  "  cfgdoctor resilience <config-file> <config-file>... [options]\n" +
   "\n" +
   "Arguments:\n" +
   "  config-file-or-dir   IOS-style config file(s) to diagnose;\n" +
@@ -116,7 +117,20 @@ pub fn usage_text() -> String {
   "                      rerouted across the whole topology.\n" +
   "                      Exit 1 on regression: a new error issue\n" +
   "                      or a lost flow. --flow, --json and rule\n" +
-  "                      options apply as in diff.\n"
+  "                      options apply as in diff.\n" +
+  "\n" +
+  "Single-link failure resilience:\n" +
+  "  resilience <cfg> <cfg>...\n" +
+  "                      sweep every shared link: shut both ends,\n" +
+  "                      rebuild routing (incl. learned OSPF/BGP\n" +
+  "                      routes) and re-simulate every probe flow\n" +
+  "                      the intact topology delivers. A link whose\n" +
+  "                      failure loses a delivered flow is CRITICAL\n" +
+  "                      (single point of failure); flows surviving\n" +
+  "                      over a different chain are rerouted. Exit 1\n" +
+  "                      when any link is critical. --flow/--json\n" +
+  "                      apply; rule options do not (forwarding\n" +
+  "                      simulation, like path).\n"
 }
 
 ///|
@@ -142,7 +156,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   while i < args.length() {
     let arg = args[i]
     if i == 0 && (arg == "reach" || arg == "path" || arg == "diff" ||
-      arg == "topology" || arg == "topodiff") {
+      arg == "topology" || arg == "topodiff" || arg == "resilience") {
       command = arg
     } else if arg == "--json" {
       json = true
@@ -223,6 +237,22 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   if agent && fix {
     error = "--agent and --fix cannot be combined"
   }
+  if command == "resilience" {
+    if paths.length() < 2 {
+      error = "resilience needs at least two config files to sweep"
+    } else if fix || clean || agent {
+      error = "resilience cannot be combined with --fix/--clean/--agent"
+    } else if from_ip != "" || to_ip != "" {
+      error = "resilience probes use --flow, not --from/--to"
+    } else {
+      for spec in flows {
+        match parse_flow_spec(spec) {
+          None => error = "invalid --flow spec: " + spec
+          Some(_) => ()
+        }
+      }
+    }
+  }
   if command == "diff" || command == "topodiff" {
     if paths.length() != 2 {
       error = if command == "diff" {
@@ -242,8 +272,8 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
         }
       }
     }
-  } else if flows.length() > 0 {
-    error = "--flow only works with the diff/topodiff commands"
+  } else if flows.length() > 0 && command != "resilience" {
+    error = "--flow only works with the diff/topodiff/resilience commands"
   }
   if command == "topology" {
     if paths.length() < 2 {
@@ -273,7 +303,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
       error = command + " cannot be combined with --fix/--clean/--agent"
     }
   } else if command != "topology" && command != "diff" &&
-    command != "topodiff" &&
+    command != "topodiff" && command != "resilience" &&
     (from_ip != "" || to_ip != "") {
     error = "--from/--to only work with the reach/path commands"
   }
@@ -289,7 +319,8 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     )
     if rule_error != "" {
       error = rule_error
-    } else if (command == "reach" || command == "path") &&
+    } else if (command == "reach" || command == "path" ||
+        command == "resilience") &&
       (disable_specs.length() > 0 || only_specs.length() > 0 ||
         severity_specs.length() > 0) {
       error = "--disable/--only/--severity do not apply to " + command

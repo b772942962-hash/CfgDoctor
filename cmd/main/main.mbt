@@ -154,6 +154,29 @@ fn main {
     // 1 = regression (new error issue or lost flow), 0 = safe change.
     @env.exit(@CfgDoctor.topodiff_exit_code(diff))
   }
+  if opts.command == "resilience" {
+    let devices : Array[@CfgDoctor.DeviceCfg] = []
+    for path in opts.paths {
+      let cfg = @CfgDoctor.parse_config(read_or_exit(path))
+      let name = if cfg.hostname != "" { cfg.hostname } else { path }
+      devices.push({ name, cfg })
+    }
+    let flows : Array[@CfgDoctor.FlowSpec] = []
+    for spec in opts.flows {
+      match @CfgDoctor.parse_flow_spec(spec) {
+        Some(flow) => flows.push(flow)
+        None => () // parse_args already rejected invalid specs
+      }
+    }
+    let report = @CfgDoctor.check_resilience(devices, flows)
+    if opts.json {
+      println(@CfgDoctor.render_resilience_json(report))
+    } else {
+      println(@CfgDoctor.render_resilience_text(report))
+    }
+    // 1 = a single link failure loses a delivered flow.
+    @env.exit(@CfgDoctor.resilience_exit_code(report))
+  }
   if opts.command == "diff" {
     let old_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[0]))
     let new_cfg = @CfgDoctor.parse_config(read_or_exit(opts.paths[1]))

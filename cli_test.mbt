@@ -175,3 +175,38 @@ test "parse_args: topodiff validation" {
     "",
   )
 }
+
+test "parse_args: resilience command with --flow probes" {
+  let opts = @CfgDoctor.parse_args([
+    "resilience", "r1.cfg", "r2.cfg", "r3.cfg",
+    "--flow", "192.168.1.50>192.168.2.50/tcp/443", "--json",
+  ])
+  assert_eq(opts.error, "")
+  assert_eq(opts.command, "resilience")
+  assert_eq(opts.paths.length(), 3)
+  assert_eq(opts.flows.length(), 1)
+  assert_true(opts.json)
+}
+
+test "parse_args: resilience validation" {
+  assert_true(@CfgDoctor.parse_args(["resilience", "only.cfg"]).error != "")
+  assert_true(
+    @CfgDoctor.parse_args(["resilience", "a.cfg", "b.cfg", "--fix"]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args([
+      "resilience", "a.cfg", "b.cfg", "--from", "10.0.0.1",
+    ]).error != "",
+  )
+  assert_true(
+    @CfgDoctor.parse_args(["resilience", "a.cfg", "b.cfg", "--flow", "bogus"])
+      .error != "",
+  )
+  // Forwarding simulation like path: rule options are a usage
+  // error, not a silent no-op.
+  assert_true(
+    @CfgDoctor.parse_args([
+      "resilience", "a.cfg", "b.cfg", "--disable", "duplicate-ip",
+    ]).error != "",
+  )
+}
