@@ -21,13 +21,21 @@
 /// never blamed on a link failure; whether the baseline itself
 /// is acceptable is `path`/`diagnose`'s question, not this one.
 ///
+/// With `sweep_devices`, each device is also removed in turn.
+/// A device failure inevitably orphans the LANs attached only
+/// to it, so those losses are reported separately as
+/// `attached_lost` and do not make the device critical; a
+/// device is critical only when *transit* traffic between
+/// other devices' LANs dies with it — the box was a single
+/// point of failure for traffic that was never its own.
+///
 /// Model boundary: a link is a pair of up interfaces on two
 /// devices that are mutually on-link (each address inside the
 /// other's subnet). Parallel links between the same pair are
-/// distinct failures. Device failure, shared-risk groups (same
-/// conduit/line card), and reconvergence transients are not
-/// modelled; the sweep judges the reconverged steady state the
-/// configs describe.
+/// distinct failures. Shared-risk groups (same conduit/line
+/// card) and reconvergence transients are not modelled; the
+/// sweep judges the reconverged steady state the configs
+/// describe.
 
 ///|
 /// One swept link failure and its effect on baseline-delivered
@@ -49,6 +57,23 @@ pub(all) struct ResilienceReport {
   critical_links : Int // tested links losing >= 1 delivered flow
   worst_lost : Int // most flows lost to any single link
   failures : Array[LinkFailure] // one per tested link, discovery order
+  devices_tested : Int // devices swept (0 unless sweep_devices)
+  critical_devices : Int // devices whose loss kills transit flows
+  device_failures : Array[DeviceFailure] // one per swept device
+}
+
+///|
+/// One swept device failure. `lost` is transit traffic between
+/// other devices' LANs (critical); `attached_lost` is traffic
+/// to/from LANs only this device serves — expected when the
+/// box dies, reported so the blast radius is visible, but not
+/// a redundancy defect by itself.
+pub(all) struct DeviceFailure {
+  device : String
+  lost : Array[String]
+  attached_lost : Array[String]
+  rerouted : Array[String]
+  surviving : Int
 }
 
 ///|
@@ -64,6 +89,18 @@ let resilience_link_cap : Int = 128
 pub fn check_resilience(
   devices : Array[DeviceCfg],
   explicit_flows : Array[FlowSpec],
+) -> ResilienceReport {
+  check_resilience_with(devices, explicit_flows, false)
+}
+
+///|
+/// As `check_resilience`, optionally also sweeping each single
+/// device failure (see module docs for the transit/attached
+/// split).
+pub fn check_resilience_with(
+  devices : Array[DeviceCfg],
+  explicit_flows : Array[FlowSpec],
+  sweep_devices : Bool,
 ) -> ResilienceReport {
   let flows = if explicit_flows.length() > 0 {
     explicit_flows
@@ -127,6 +164,57 @@ pub fn check_resilience(
     }
     failures.push({ link: link.label, lost, rerouted, surviving })
   }
+  let device_failures : Array[DeviceFailure] = []
+  let mut critical_devices = 0
+  if sweep_devices {
+    for d = 0; d < devices.length(); d = d + 1 {
+      let remaining : Array[DeviceCfg] = []
+      for k = 0; k < devices.length(); k = k + 1 {
+        if k != d {
+          remaining.push(devices[k])
+        }
+      }
+      let lost : Array[String] = []
+      let attached_lost : Array[String] = []
+      let rerouted : Array[String] = []
+      let mut surviving = 0
+      for i = 0; i < delivered.length(); i = i + 1 {
+        let flow = delivered[i]
+        let result = simulate_path(
+          remaining, flow.from_ip, flow.to_ip, flow.proto, flow.dport,
+        )
+        if result.verdict != "delivered" {
+          let item = flow_spec_text(flow) + ": " + result.verdict +
+            " (" + chain_text(result.devices) + ")"
+          if endpoint_orphaned(devices, d, flow.from_ip) ||
+            endpoint_orphaned(devices, d, flow.to_ip) {
+            attached_lost.push(item)
+          } else {
+            lost.push(item)
+          }
+        } else {
+          surviving = surviving + 1
+          let chain = chain_text(result.devices)
+          if chain != delivered_chains[i] {
+            rerouted.push(
+              flow_spec_text(flow) + ": " + delivered_chains[i] +
+              " => " + chain,
+            )
+          }
+        }
+      }
+      if lost.length() > 0 {
+        critical_devices = critical_devices + 1
+      }
+      device_failures.push({
+        device: devices[d].name,
+        lost,
+        attached_lost,
+        rerouted,
+        surviving,
+      })
+    }
+  }
   {
     probes: flows.length(),
     baseline_delivered: delivered.length(),
@@ -135,7 +223,49 @@ pub fn check_resilience(
     critical_links: critical,
     worst_lost: worst,
     failures,
+    devices_tested: device_failures.length(),
+    critical_devices,
+    device_failures,
   }
+}
+
+///|
+/// True when `ip` sits in a subnet served by an up interface
+/// of device `d` and by no other supplied device: removing `d`
+/// orphans that endpoint, so losing its flows is the expected
+/// cost of the box dying, not a transit single point of
+/// failure. If another device also serves the subnet (dual
+/// gateway), the endpoint is not orphaned and a loss counts
+/// as critical — the redundancy was supposed to cover it.
+fn endpoint_orphaned(
+  devices : Array[DeviceCfg],
+  d : Int,
+  ip_text : String,
+) -> Bool {
+  let ip = parse_ipv4(ip_text)
+  if ip < 0L {
+    return false
+  }
+  let mut served_by_failed = false
+  let mut served_by_other = false
+  for k = 0; k < devices.length(); k = k + 1 {
+    for iface in devices[k].cfg.interfaces {
+      if iface.ip == "" || iface.shutdown {
+        continue
+      }
+      let iface_ip = parse_ipv4(iface.ip)
+      let mask = parse_ipv4(iface.mask)
+      if iface_ip >= 0L && is_valid_mask(mask) &&
+        in_subnet(ip, iface_ip, mask) {
+        if k == d {
+          served_by_failed = true
+        } else {
+          served_by_other = true
+        }
+      }
+    }
+  }
+  served_by_failed && !served_by_other
 }
 
 ///|
@@ -144,7 +274,7 @@ pub fn check_resilience(
 /// no baseline-delivered probes exits 0 but the report says
 /// there was nothing to protect — it does not claim resilience.
 pub fn resilience_exit_code(report : ResilienceReport) -> Int {
-  if report.critical_links > 0 {
+  if report.critical_links > 0 || report.critical_devices > 0 {
     1
   } else {
     0
@@ -265,7 +395,9 @@ fn devices_with_link_down(
 /// critical links name every lost flow and its post-failure
 /// verdict; surviving links name the reroutes that saved them.
 pub fn render_resilience_text(report : ResilienceReport) -> String {
-  let mut out = "CfgDoctor resilience: single-link failure sweep\n\n"
+  let mut out = "CfgDoctor resilience: single-link" +
+    (if report.devices_tested > 0 { " and single-device" } else { "" }) +
+    " failure sweep\n\n"
   out = out + "Baseline: " + report.baseline_delivered.to_string() +
     " of " + report.probes.to_string() +
     " probe flow(s) delivered in the intact topology\n"
@@ -276,13 +408,18 @@ pub fn render_resilience_text(report : ResilienceReport) -> String {
       "; the rest were NOT tested)"
   }
   out = out + "\n"
+  if report.devices_tested > 0 {
+    out = out + "Devices: " + report.devices_tested.to_string() +
+      " tested (attached-LAN losses reported separately; only " +
+      "transit losses are critical)\n"
+  }
   if report.baseline_delivered == 0 {
     out = out +
       "\nNo baseline-delivered probe flows: nothing to protect, " +
       "so this sweep proves nothing about resilience. Fix the " +
       "intact topology first (diagnose/path).\n"
   }
-  if report.links_total == 0 {
+  if report.links_total == 0 && report.devices_tested == 0 {
     out = out +
       "\nNo shared links discovered (no two devices have mutually " +
       "on-link up interfaces); nothing to sweep.\n"
@@ -304,15 +441,40 @@ pub fn render_resilience_text(report : ResilienceReport) -> String {
       out = out + "  [rerouted] " + item + "\n"
     }
   }
+  for failure in report.device_failures {
+    out = out + "\n"
+    if failure.lost.length() > 0 {
+      out = out + "[CRITICAL] device " + failure.device +
+        ": losing it kills " + failure.lost.length().to_string() +
+        " transit flow(s) between other devices' LANs\n"
+      for item in failure.lost {
+        out = out + "  [lost] " + item + "\n"
+      }
+    } else {
+      out = out + "[ok] device " + failure.device +
+        ": no transit flow depends on it (" +
+        failure.surviving.to_string() + " delivered flow(s) survive)\n"
+    }
+    for item in failure.attached_lost {
+      out = out + "  [attached-lost] " + item + "\n"
+    }
+    for item in failure.rerouted {
+      out = out + "  [rerouted] " + item + "\n"
+    }
+  }
   out = out + "\nVerdict: " +
-    (if report.critical_links > 0 {
+    (if report.critical_links > 0 || report.critical_devices > 0 {
       "NOT RESILIENT (" + report.critical_links.to_string() +
-      " critical link(s); worst single failure loses " +
+      " critical link(s), " + report.critical_devices.to_string() +
+      " critical device(s); worst single link failure loses " +
       report.worst_lost.to_string() + " flow(s))"
-    } else if report.baseline_delivered == 0 || report.links_total == 0 {
+    } else if report.baseline_delivered == 0 ||
+      (report.links_total == 0 && report.devices_tested == 0) {
       "INCONCLUSIVE (see above)"
     } else {
-      "RESILIENT to any single tested link failure"
+      "RESILIENT to any single tested link" +
+      (if report.devices_tested > 0 { "/device" } else { "" }) +
+      " failure"
     }) + "\n"
   out
 }
@@ -329,7 +491,10 @@ pub fn render_resilience_json(report : ResilienceReport) -> String {
     ", \"links_total\": " + report.links_total.to_string() +
     ", \"links_tested\": " + report.links_tested.to_string() +
     ", \"critical_links\": " + report.critical_links.to_string() +
-    ", \"worst_lost\": " + report.worst_lost.to_string() + "},\n"
+    ", \"worst_lost\": " + report.worst_lost.to_string() +
+    ", \"devices_tested\": " + report.devices_tested.to_string() +
+    ", \"critical_devices\": " + report.critical_devices.to_string() +
+    "},\n"
   out = out + "  \"failures\": ["
   let mut first = true
   for failure in report.failures {
@@ -345,6 +510,24 @@ pub fn render_resilience_json(report : ResilienceReport) -> String {
       ", \"rerouted\": " + string_array_json(failure.rerouted) + "}"
   }
   if report.failures.length() > 0 {
+    out = out + "\n  "
+  }
+  out = out + "],\n  \"device_failures\": ["
+  let mut first_device = true
+  for failure in report.device_failures {
+    if !first_device {
+      out = out + ","
+    }
+    first_device = false
+    out = out + "\n    {\"device\": \"" + json_escape(failure.device) +
+      "\", \"critical\": " +
+      (if failure.lost.length() > 0 { "true" } else { "false" }) +
+      ", \"surviving\": " + failure.surviving.to_string() +
+      ", \"lost\": " + string_array_json(failure.lost) +
+      ", \"attached_lost\": " + string_array_json(failure.attached_lost) +
+      ", \"rerouted\": " + string_array_json(failure.rerouted) + "}"
+  }
+  if report.device_failures.length() > 0 {
     out = out + "\n  "
   }
   out + "]\n}\n"

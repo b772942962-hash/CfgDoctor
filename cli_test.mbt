@@ -210,3 +210,18 @@ test "parse_args: resilience validation" {
     ]).error != "",
   )
 }
+
+test "parse_args: --devices only with resilience" {
+  let opts = @CfgDoctor.parse_args([
+    "resilience", "a.cfg", "b.cfg", "--devices",
+  ])
+  assert_eq(opts.error, "")
+  assert_true(opts.sweep_devices)
+  assert_true(@CfgDoctor.parse_args(["a.cfg", "--devices"]).error != "")
+  assert_true(
+    @CfgDoctor.parse_args([
+      "path", "a.cfg", "--from", "10.0.0.2", "--to", "10.0.0.3",
+      "--devices",
+    ]).error != "",
+  )
+}

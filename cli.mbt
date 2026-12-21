@@ -21,6 +21,7 @@ pub struct CliOptions {
   only_specs : Array[String] // raw --only values
   severity_specs : Array[String] // raw --severity rule=level values
   return_path : Bool // path: also verify the reverse (reply) flow
+  sweep_devices : Bool // resilience: also sweep single-device failures
 }
 
 ///|
@@ -130,7 +131,13 @@ pub fn usage_text() -> String {
   "                      over a different chain are rerouted. Exit 1\n" +
   "                      when any link is critical. --flow/--json\n" +
   "                      apply; rule options do not (forwarding\n" +
-  "                      simulation, like path).\n"
+  "                      simulation, like path).\n" +
+  "  --devices           with resilience: also remove each device\n" +
+  "                      in turn. Losses of LANs attached only to\n" +
+  "                      the dead device are reported separately\n" +
+  "                      (attached-lost); a device is CRITICAL\n" +
+  "                      only when transit traffic between other\n" +
+  "                      devices' LANs dies with it.\n"
 }
 
 ///|
@@ -152,6 +159,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   let only_specs : Array[String] = []
   let severity_specs : Array[String] = []
   let mut return_path = false
+  let mut sweep_devices = false
   let mut i = 0
   while i < args.length() {
     let arg = args[i]
@@ -168,6 +176,8 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
       clean = true
     } else if arg == "--return" {
       return_path = true
+    } else if arg == "--devices" {
+      sweep_devices = true
     } else if arg == "-h" || arg == "--help" {
       help = true
     } else if arg == "--disable" || arg == "--only" ||
@@ -287,6 +297,9 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
   if return_path && command != "path" {
     error = "--return only works with the path command"
   }
+  if sweep_devices && command != "resilience" {
+    error = "--devices only works with the resilience command"
+  }
   if command == "reach" || command == "path" {
     if command == "reach" && paths.length() != 1 {
       error = "reach needs exactly one config file"
@@ -344,6 +357,7 @@ pub fn parse_args(args : Array[String]) -> CliOptions {
     only_specs,
     severity_specs,
     return_path,
+    sweep_devices,
   }
 }
 

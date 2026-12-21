@@ -168,7 +168,7 @@ fn main {
         None => () // parse_args already rejected invalid specs
       }
     }
-    let report = @CfgDoctor.check_resilience(devices, flows)
+    let report = @CfgDoctor.check_resilience_with(devices, flows, opts.sweep_devices)
     if opts.json {
       println(@CfgDoctor.render_resilience_json(report))
     } else {

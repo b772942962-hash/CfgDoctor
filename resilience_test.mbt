@@ -207,3 +207,50 @@ test "resilience: no shared links means nothing to sweep" {
   assert_true(text.contains("No shared links"))
   assert_true(text.contains("INCONCLUSIVE"))
 }
+
+test "resilience --devices: triangle device loss orphans only its own LAN" {
+  let report = @CfgDoctor.check_resilience_with(rs_triangle(false), [], true)
+  assert_eq(report.devices_tested, 3)
+  assert_eq(report.critical_devices, 0)
+  assert_eq(@CfgDoctor.resilience_exit_code(report), 0)
+  for failure in report.device_failures {
+    // No transit flow dies, but each dead box takes its own
+    // LAN's flows with it -- reported, not hidden, not critical.
+    assert_eq(failure.lost.length(), 0)
+    assert_true(failure.attached_lost.length() > 0)
+    assert_true(failure.surviving > 0)
+  }
+  let text = @CfgDoctor.render_resilience_text(report)
+  assert_true(text.contains("[attached-lost]"))
+  assert_true(text.contains("RESILIENT to any single tested link/device"))
+  let json = @CfgDoctor.render_resilience_json(report)
+  assert_true(json.contains("\"critical_devices\": 0"))
+  assert_true(json.contains("\"device_failures\""))
+}
+
+test "resilience --devices: chain middle device is a transit SPOF" {
+  let report = @CfgDoctor.check_resilience_with(rs_chain(), [], true)
+  assert_eq(report.devices_tested, 3)
+  // Only R2 carries transit; R1/R3 losses orphan their own LANs.
+  assert_eq(report.critical_devices, 1)
+  assert_eq(@CfgDoctor.resilience_exit_code(report), 1)
+  for failure in report.device_failures {
+    if failure.device == "R2" {
+      assert_eq(failure.lost.length(), report.baseline_delivered)
+      assert_eq(failure.attached_lost.length(), 0)
+    } else {
+      assert_eq(failure.lost.length(), 0)
+      assert_true(failure.attached_lost.length() > 0)
+    }
+  }
+  let text = @CfgDoctor.render_resilience_text(report)
+  assert_true(text.contains("[CRITICAL] device R2"))
+}
+
+test "resilience: device sweep off by default" {
+  let report = @CfgDoctor.check_resilience(rs_triangle(false), [])
+  assert_eq(report.devices_tested, 0)
+  assert_eq(report.device_failures.length(), 0)
+  let json = @CfgDoctor.render_resilience_json(report)
+  assert_true(json.contains("\"devices_tested\": 0"))
+}
