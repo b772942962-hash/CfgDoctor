@@ -85,6 +85,10 @@ step "resilience: OSPF triangle reroutes around any single link failure" 0 "RESI
   resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg
 step "resilience: the linear OSPF chain has two single points of failure" 1 "NOT RESILIENT (2 critical link(s)" \
   resilience examples/ospf-r1.cfg examples/ospf-r2.cfg examples/ospf-r3.cfg
+step "resilience --devices: triangle loses only each dead box's own LAN" 0 "RESILIENT to any single tested link/device" \
+  resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg --devices
+step "resilience --devices: chain middle router is a transit single point of failure" 1 "[CRITICAL] device R2" \
+  resilience examples/ospf-r1.cfg examples/ospf-r2.cfg examples/ospf-r3.cfg --devices
 
 # Agent repair loop: obligations open -> auto-fix -> re-verify.
 # Only a fresh --agent run closes an obligation; what needs a human

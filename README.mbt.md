@@ -290,7 +290,7 @@ multi-device change window can be gated in CI from two config
 snapshots. Rule options (`--disable`/`--only`/`--severity`) apply
 to both snapshots.
 
-## Single-link failure resilience (`resilience`)
+## Single-link / single-device failure resilience (`resilience`)
 
 `path` proves a flow gets through *now*; `resilience` asks
 whether the redundancy on the diagram is real. It sweeps every
@@ -304,6 +304,7 @@ re-simulating every probe flow the intact topology delivers:
 cfgdoctor resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg
 cfgdoctor resilience r1.cfg r2.cfg r3.cfg --flow 192.168.1.50>192.168.2.50/tcp/443
 cfgdoctor resilience r1.cfg r2.cfg r3.cfg --json   # cfgdoctor.resilience/v1
+cfgdoctor resilience r1.cfg r2.cfg r3.cfg --devices  # also sweep device failures
 ```
 
 ```
@@ -328,10 +329,19 @@ with no delivered probes (or no shared links) the verdict is
 `INCONCLUSIVE`, not resilient. Probes auto-derive LAN-to-LAN
 (ip + tcp/443, cap 256) as in `topodiff`, or come from
 repeatable `--flow`; at most 128 links are swept and the report
-says so if more were discovered. Device failure, shared-risk
-groups and reconvergence transients are not modelled — the
-sweep judges the reconverged steady state. Rule options are
-rejected, as in `path`: this simulates forwarding, not rules.
+says so if more were discovered. With `--devices`, each device
+is additionally removed in turn. A dead box inevitably orphans
+the LANs attached only to it, so those losses are reported
+separately as `[attached-lost]` — visible blast radius, not a
+redundancy defect; a device is `[CRITICAL]` only when *transit*
+traffic between other devices' LANs dies with it (in the OSPF
+triangle no device is critical; in the linear chain the middle
+router is). If another device also serves the orphaned subnet
+(dual gateway), the loss counts as critical instead — that
+redundancy was supposed to cover it. Shared-risk groups and
+reconvergence transients are not modelled — the sweep judges
+the reconverged steady state. Rule options are rejected, as in
+`path`: this simulates forwarding, not rules.
 
 
 ## LLM/agent repair loop (`--agent`)
@@ -429,7 +439,7 @@ forwarding, not rules, and accepting them would be a silent no-op.
 | Code | Meaning |
 |---|---|
 | 0 | No error-severity issues (warnings alone do not fail) |
-| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff`/`topodiff` found a regression (new error or lost flow); `topology` found an error-severity cross-device issue; `resilience` found a critical link (single failure loses a delivered flow) |
+| 1 | Error-severity issues found (with `--fix`: still present after repair); `reach` verdict is not `reachable`; `path` verdict is not `delivered`; `diff`/`topodiff` found a regression (new error or lost flow); `topology` found an error-severity cross-device issue; `resilience` found a critical link/device (single failure loses a delivered transit flow) |
 | 2 | Usage error or unreadable input file |
 
 ## CI integration
@@ -629,7 +639,7 @@ let gated  = @CfgDoctor.apply_rule_config(issues, gate)  // err != "" on bad spe
   probe-flow impact (gained/lost/path-changed), regression gate
 - `topodiff.mbt` — topology-level diff: snapshot comparison by
   hostname, learned-route delta, LAN-to-LAN probe impact
-- `resilience.mbt` — single-link failure sweep: critical-link
+- `resilience.mbt` — single-link/device failure sweep: critical-link/device
   (single point of failure) detection with reroute reporting
 - `agent.mbt` — `--agent` structured diagnosis for LLM repair loops
 - `ruleconfig.mbt` — per-rule enable/disable/severity configuration

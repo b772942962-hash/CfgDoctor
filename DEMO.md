@@ -99,7 +99,7 @@ R2-R3 邻接断、R1 学到的 192.168.3.0/24 被撤销、4 条 LAN 间探针全
 lost——变更窗口上线前就能在 CI 里拦住。改道不丢包（如删冗余直连
 链路）报 path-changed，不算回归。
 
-## 7. 单链路故障韧性：冗余是真的还是画的（30 秒）
+## 7. 单链路/单设备故障韧性：冗余是真的还是画的（30 秒）
 
 ```bash
 cfgdoctor resilience examples/resilience-r1.cfg examples/resilience-r2.cfg examples/resilience-r3.cfg  # exit 0
@@ -111,7 +111,10 @@ cfgdoctor resilience examples/ospf-r1.cfg examples/ospf-r2.cfg examples/ospf-r3.
 改道（rerouted），判 RESILIENT；线性链两条链路都是单点故障（CRITICAL），
 exit 1。备份路径存在但被 transit ACL 挡住的流量算 lost 不算 rerouted；
 完好时就不通的流量不会赖到链路头上，没有已通探针时判 INCONCLUSIVE
-而不是假装韧性。
+而不是假装韧性。加 `--devices` 再逐台移除设备：死掉的盒子带走自己
+独占的 LAN 是预期损失（attached-lost，单独列出），只有过境流量
+（别的设备 LAN 之间）跟着死才判设备 CRITICAL——三角拓扑没有设备
+是单点，线性链的中间路由器是。
 
 ## 8. Agent 修复闭环：义务只能被复验关闭，不能自称完成（1 分钟）
 
